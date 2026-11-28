@@ -183,7 +183,7 @@ Podrobnosti jsou v návrhu chatu.
   `chat/shrnuti`) shrne dosavadní rozhovor. Shrnutí pak stojí místo všech dřívějších otázek a další otázky na něj
   navazují celými zprávami. Úryvky před shrnutím už citovat nejde, čísla úryvků běží dál. Když shrnutí selže,
   model dostane celou historii. Ladění shrnutí ukáže jako první krok otázky.
-- **Limity smyčky.** Chatovací model dostává vždy oba nástroje, i když je limit jednoho vyčerpaný; měnit seznam
+- **Limity smyčky.** Chatovací model dostává vždy všechny nástroje, i když je limit některého vyčerpaný; měnit seznam
   nástrojů by zahodilo cache. Nástroj s vyčerpaným limitem modelu odpoví, že už nesmí, a ladění odmítnuté hledání
   ukáže. Když nezbývá nic, nebo v posledním povoleném kroku, smyčka pošle `toolChoice: 'none'` a model musí odpovědět.
 
@@ -203,6 +203,18 @@ Podrobnosti jsou v návrhu chatu.
   Volání jsou dvě záměrně: váhy musí být známé dřív, než se vyberou úryvky pro reranker.
   Když Jev selže nebo chybí klíč, platí pořadí RRF se stejnými vahami.
   Hledání vždy uloží i to pořadí bez něj. Odpověď ho nepoužije, ladění ho ukáže vedle pro porovnání.
+- **Výpis** (nástroj `vypis_z_archivu`, `src/server/chat/listing.ts`). Hledání dá modelu jen 6 nejlepších
+  úryvků, takže na otázku „vypiš všechno a sečti“ (všechny dary, všechny smlouvy s jednou firmou) nestačí.
+  Pro ni si chatovací model nechá udělat výpis. Zadá slova ve všech tvarech (hledání podle slov neskloňuje),
+  co se má vypsat, a volitelně kategorii a roky. Kód najde všechny kousky s některým ze slov (BM25 bez řezu
+  a bez rerankeru, `findAllByWords` v `retrieval.ts`), nejvýš `CHAT_LISTING_PIECES` (200). Malý model
+  (`AI_LISTING_MODEL`, skill `chat/vypis`, místo `chat-listing`) je přečte po dávkách
+  (`CHAT_LISTING_BATCH_CHARACTERS`) a z každého kousku vypíše položky: číslo úryvku, jednu větu a částku.
+  Chatovací model dostane jen krátký seznam položek, ne texty kousků. Položky cituje číslem úryvku a součet
+  počítá nástrojem `spocitej`. Když slova najdou víc kousků, než se přečte, výpis to modelu řekne a model
+  ho zúží nebo rozdělí po rocích. Otázka smí mít nejvýš `CHAT_MAX_LISTINGS` (6) výpisů; výpis odmítnutý
+  pro neznámou kategorii se nepočítá. Výpis čte jen zveřejněné dokumenty a jen ty, na které návštěvník
+  omezil rozsah odpovědi. Kdy výpis použít říká skill `chat/hledani`.
 - **Výpočty** (nástroj `spocitej`, `src/server/chat/sandbox.ts`). Když odpověď potřebuje součet, průměr
   nebo změnu v procentech, model napíše skript v JavaScriptu a čísla z úryvků mu dá jako parametry.
   Skript běží v QuickJS (WebAssembly) bez sítě, souborů a Node. Engine má pevně 64 MB paměti a běží
@@ -212,7 +224,7 @@ Podrobnosti jsou v návrhu chatu.
   s chybou model opraví, chybných běhů smí být nejvýš `CHAT_MAX_ERRORED_RUNS`. Návštěvník vidí jen
   výsledek se zdroji, skript je v ladění. Kdy a jak počítat říká skill `chat/pocitani`.
 - **Ladění** (`/sprava/chat`): u každé otázky celý postup. Volání modelu, obě větve hledání se skóre,
-  váhy větví, skóre rerankeru, texty úryvků, výpočty, odpověď, cena. Správce tam může položit zkušební otázku.
+  váhy větví, skóre rerankeru, texty úryvků, výpisy s položkami, výpočty, odpověď, cena. Správce tam může položit zkušební otázku.
 - **Glosář** (skill `chat/glosar`). Říká modelu, o čem dokumenty archivu jsou a jakými slovy úřad píše:
   místní názvy, zkratky, slova návštěvníka a slova úřadu. Text píše model ze všech dokumentů najednou
   (název, kategorie, rok, krátký popis): `pnpm glossary:build`, model `AI_GLOSSARY_MODEL`. Je to jednorázový
@@ -229,7 +241,7 @@ Podrobnosti jsou v návrhu chatu.
 | --- | --- |
 | Zadání pro model | `src/server/chat/instructions.ts` |
 | Počty úryvků, velikost kousků, limity | `src/server/chat/settings.ts` nebo proměnné `CHAT_*` |
-| Modely | `AI_CHAT_MODEL`, `AI_EMBEDDING_MODEL` (embedding musí mít 1536 čísel) |
+| Modely | `AI_CHAT_MODEL`, `AI_LISTING_MODEL`, `AI_EMBEDDING_MODEL` (embedding musí mít 1536 čísel) |
 | Váhy větví a reranker | `AI_DECISION_MODEL` (`off` vypne obojí), klíč `TYPESAFE_API_KEY`, čísla `CHAT_WEIGHT_SPREAD` a `CHAT_RERANK_CANDIDATES` |
 
 Databáze potřebuje rozšíření `unaccent`, `vector` a `pg_textsearch`. Poslední se musí načíst při

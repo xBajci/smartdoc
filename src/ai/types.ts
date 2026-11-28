@@ -42,6 +42,7 @@ export const CALL_OPERATIONS = [
   'glossary',
   'rewrite',
   'summary-chat',
+  'list',
 ] as const
 
 export type CallOperation = (typeof CALL_OPERATIONS)[number]

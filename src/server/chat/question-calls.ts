@@ -16,12 +16,14 @@ export interface CallsContext {
   summary: Told
   rewrite: Told
   answer: Told
+  listing: Told
   rerank: Told
 }
 
 /** What a model step that wrote no text asked for, as the records show it. */
 function toolsAskedFor(step: Extract<ChatTraceStep, { kind: 'model' }>): string {
   const asked = step.searches.length === 0 ? [] : [`Hledat: ${step.searches.join(' | ')}`]
+  if ((step.listings ?? 0) > 0) asked.push(`Vypsat: ${step.listings}×`)
   if ((step.calculations ?? 0) > 0) asked.push(`Spočítat: ${step.calculations}×`)
   return asked.join(', ')
 }
@@ -30,7 +32,8 @@ function toolsAskedFor(step: Extract<ChatTraceStep, { kind: 'model' }>): string 
  * The calls to models that the steps of a question stand for, in the order
  * they were made. The steps are what happened; this only says it again the way
  * the records of AI calls keep every call. A search is up to three calls: the
- * embedding of the query, the weighing of the branches and the reranking.
+ * embedding of the query, the weighing of the branches and the reranking. A
+ * listing is one call of the listing model for every batch of pieces it read.
  */
 export function callsOfSteps(steps: readonly ChatTraceStep[], context: CallsContext): ModelCall[] {
   const told = (place: Told) => ({ use: place.use, skills: place.skills, page: null })
@@ -86,6 +89,20 @@ export function callsOfSteps(steps: readonly ChatTraceStep[], context: CallsCont
     }
     // A calculation runs here, in the sandbox, and costs nothing.
     if (step.kind === 'calculation') return []
+    if (step.kind === 'listing') {
+      return step.calls.map((call) => ({
+        operation: 'list',
+        ...told(context.listing),
+        model: call.model,
+        input: `${step.task} (úryvků: ${call.pieces})`,
+        output: `Položek: ${call.items}`,
+        error: call.error,
+        durationMs: call.durationMs,
+        inputTokens: call.inputTokens,
+        outputTokens: call.outputTokens,
+        costUsd: call.costUsd,
+      }))
+    }
     const { weights, rerank } = step
     const embedded = spent(context.embeddingModel, {
       inputTokens: step.embeddingTokens,

@@ -193,8 +193,15 @@ Skript, který model napíše, aby spočítal čísla z úryvků.
 Slovo návštěvníka, jestli mu odpověď pomohla, nebo nepomohla.
 _Avoid_: feedback, zpětná vazba
 
+**Výpis** (listing):
+Seznam všech položek k jednomu tématu, které malý model vypsal ze všech kousků se zadanými slovy. Je pro otázku, která chce všechny případy; hledání chatu dává jen pár nejlepších úryvků.
+_Avoid_: seznam, přehled, sken
+
+**Položka výpisu** (listed item):
+Jedna věc, kterou výpis našel v úryvku: jedna věta, číslo úryvku a částka, když ji má.
+
 **Záznam otázky** (trace):
-Vše, co se u jedné otázky stalo, uložené pro správce: volání modelů, hledání, úryvky a odpověď.
+Vše, co se u jedné otázky stalo, uložené pro správce: volání modelů, hledání, úryvky, výpisy a odpověď.
 _Avoid_: stopa, log
 
 **Ladění** (debugging):

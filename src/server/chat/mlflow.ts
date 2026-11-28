@@ -200,6 +200,63 @@ export async function traceSearch<T extends { passages: readonly ChatPassage[] }
 }
 
 /**
+ * Runs one listing of a question as a step of its trace, with its items as the
+ * documents of a retriever: an answer made from a listing stands on them, and
+ * the judges of MLflow read what an answer stands on from there.
+ */
+export async function traceListing<
+  T extends {
+    pieces: readonly {
+      number: number
+      documentId: string
+      documentTitle: string
+      page: number | null
+    }[]
+    items: readonly { number: number; text: string }[]
+  },
+>(request: { task: string; words: string }, list: () => Promise<T>): Promise<T> {
+  const current = getTracing()
+  if (current === null || trace.getActiveSpan() === undefined) return list()
+
+  return current.tracer.startActiveSpan('listing', async (span) => {
+    span.setAttributes({
+      'mlflow.spanType': 'RETRIEVER',
+      'mlflow.spanInputs': JSON.stringify(request),
+    })
+    try {
+      const listed = await list()
+      const pieceOf = new Map(listed.pieces.map((piece) => [piece.number, piece]))
+      span.setAttribute(
+        'mlflow.spanOutputs',
+        JSON.stringify(
+          listed.items.map((item, index) => {
+            const piece = pieceOf.get(item.number)
+            const page =
+              piece?.page === null || piece?.page === undefined ? '' : `, s. ${piece.page}`
+            return {
+              id: `${item.number}-${index}`,
+              page_content: item.text,
+              metadata: {
+                doc_uri: `${piece?.documentTitle ?? ''}${page}`,
+                number: item.number,
+                document_id: piece?.documentId ?? '',
+              },
+            }
+          }),
+        ),
+      )
+      return listed
+    } catch (caught) {
+      span.recordException(caught instanceof Error ? caught : String(caught))
+      span.setStatus({ code: SpanStatusCode.ERROR })
+      throw caught
+    } finally {
+      span.end()
+    }
+  })
+}
+
+/**
  * Waits until every finished trace has reached MLflow. A flush that is
  * already sending a trace is waited for too: a new one finds nothing left to
  * send and would end before MLflow has that trace.

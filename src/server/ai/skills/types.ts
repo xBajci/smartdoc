@@ -21,6 +21,7 @@ export type SkillUse =
   | 'chat-summary'
   | 'chat-rewrite'
   | 'chat-answer'
+  | 'chat-listing'
   | 'chat-rerank'
 
 /**
@@ -70,6 +71,8 @@ export const SKILL_USES: readonly {
     system: false,
   },
   { use: 'chat-answer', group: 'chat', label: 'Odpověď v chatu', system: true },
+  // Lists items from the pieces of a listing; it answers nothing, like the rewrite.
+  { use: 'chat-listing', group: 'chat', label: 'Výpis z kousků v chatu', system: false },
   {
     use: 'chat-rerank',
     group: 'chat',

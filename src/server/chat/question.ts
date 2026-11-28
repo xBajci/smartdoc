@@ -3,7 +3,7 @@ import type { ModelMessage } from 'ai'
 import type { ModelCall } from '../../ai/types'
 import type {
   ChatAnswer,
-  ChatPassage,
+  ChatCitable,
   ChatProgress,
   ChatQuestion,
   ChatSource,
@@ -13,14 +13,16 @@ import type {
 import { costOfCalls, reasonOf } from '../ai/calls'
 import { missingKey, modelName } from '../ai/models'
 import { instructionsFor, type LoadedSkill, type SkillUse } from '../ai/skills'
+import { listCategories } from '../archive-service'
 import { loadSkills } from '../skills-service'
 import { getAnswerer } from './answerer'
-import { resolveCitations } from './citations'
+import { citablesOf, resolveCitations } from './citations'
 import { getDecider } from './decisions'
 import { getEmbedder } from './embedder'
 import { NO_HISTORY, conversationHistory, summarized, type ConversationHistory } from './history'
-import { chatFixed, rewriteFixed } from './instructions'
-import { traceQuestion, traceSearch } from './mlflow'
+import { chatFixed, listingFixed, rewriteFixed } from './instructions'
+import { listFromArchive } from './listing'
+import { traceListing, traceQuestion, traceSearch } from './mlflow'
 import { callsOfSteps, type Told } from './question-calls'
 import { postgresStore, type QuestionStore } from './question-store'
 import { hybridSearch, type SearchScope, type SearchStep } from './retrieval'
@@ -32,7 +34,7 @@ import { getSummarizer } from './summarizer'
  * One question to the chat, from the question to the answer and its record.
  * This is the one place that knows the order of a question: the limits, the
  * conversation it joins, the summary of a long conversation, the first search, the
- * chat model with its searches and calculations, the citations, and what is
+ * chat model with its searches, listings and calculations, the citations, and what is
  * kept of it all. The visitor's chat and the test questions both ask here.
  */
 
@@ -53,18 +55,49 @@ export interface QuestionWorld {
   store: QuestionStore
   /** The skills in force now (see `loadSkills`). */
   skills: () => Promise<LoadedSkill[]>
+  /** The categories of the archive; a listing can be held to one of them. */
+  categories: () => Promise<{ id: string; name: string }[]>
   search: typeof hybridSearch
+  list: typeof listFromArchive
 }
 
 /** What the application answers from: the questions and the documents in Postgres. */
 const ARCHIVE: QuestionWorld = {
   store: postgresStore,
   skills: () => loadSkills(),
+  // The categories a visitor sees: a category with no published document is none to list from.
+  categories: () => listCategories(false),
   search: hybridSearch,
+  list: listFromArchive,
 }
 
+/**
+ * The questions of visitors that are being answered right now, in the order
+ * they came, with who asked each. A question is written to the store only when
+ * its answer is done, which can take a minute. Counted from the store alone,
+ * questions sent at once would all see the same count and all pass the limit.
+ * So a question counts from the moment it comes. The list lives in the memory
+ * of this process: the application runs as one.
+ */
+const answering = new Map<number, string>()
+let arrivals = 0
+
+/** Counts a visitor's question as asked from now on; the function it gives ends that. */
+function startAnswering(asker: Asker): { arrival: number; done: () => void } {
+  arrivals += 1
+  const arrival = arrivals
+  // The administrator's questions count for no limit.
+  if (!asker.admin) answering.set(arrival, asker.hash)
+  return { arrival, done: () => answering.delete(arrival) }
+}
+
+/**
+ * Whether a question is past a limit: the questions in the store, and those
+ * that came before this one and are still being answered.
+ */
 async function overLimit(
   asker: Asker,
+  arrival: number,
   store: QuestionStore,
 ): Promise<'hourly-limit' | 'daily-limit' | null> {
   if (asker.admin) return null
@@ -74,8 +107,11 @@ async function overLimit(
     store.askedSince(since(HOUR_MS), asker.hash),
     store.askedSince(since(24 * HOUR_MS)),
   ])
-  if (hour >= hourlyLimit) return 'hourly-limit'
-  if (day >= dailyLimit) return 'daily-limit'
+  // Read after the store: a question that was written meanwhile has left the list.
+  const ahead = [...answering].filter(([earlier]) => earlier < arrival)
+  const mine = ahead.filter(([, hash]) => hash === asker.hash)
+  if (hour + mine.length >= hourlyLimit) return 'hourly-limit'
+  if (day + ahead.length >= dailyLimit) return 'daily-limit'
   return null
 }
 
@@ -151,7 +187,7 @@ async function answer(asked: Asked, world: QuestionWorld): Promise<Outcome> {
   const embed = getEmbedder()
   const decider = asked.decisions ? getDecider() : null
   // What the models of this question are told: the system prompt and the skills of the chat.
-  const skills = await world.skills()
+  const [skills, categories] = await Promise.all([world.skills(), world.categories()])
   const told = (use: SkillUse, fixed?: readonly string[]): Told => ({
     use,
     ...instructionsFor(skills, use, fixed),
@@ -159,7 +195,8 @@ async function answer(asked: Asked, world: QuestionWorld): Promise<Outcome> {
   const places = {
     summary: told('chat-summary'),
     rewrite: told('chat-rewrite', rewriteFixed()),
-    answer: told('chat-answer', chatFixed()),
+    answer: told('chat-answer', chatFixed(categories.map((category) => category.name))),
+    listing: told('chat-listing', listingFixed()),
     rerank: told('chat-rerank'),
   }
   let embeddingModel = modelName('embedding')
@@ -238,6 +275,20 @@ async function answer(asked: Asked, world: QuestionWorld): Promise<Outcome> {
             report(last ? 'lastSearch' : 'search')
             return search(query)
           },
+          list: async (request) => {
+            report('list')
+            const listed = await traceListing(request, () =>
+              world.list(request, scope, {
+                settings,
+                instructions: places.listing.text,
+                categories,
+                numberOf,
+              }),
+            )
+            // The items go to the model next, which reads them.
+            report('read')
+            return listed
+          },
         })
       },
       (traceId) => (mlflowTraceId = traceId),
@@ -249,9 +300,7 @@ async function answer(asked: Asked, world: QuestionWorld): Promise<Outcome> {
     error = reasonOf(caught)
   }
 
-  const passages = steps.flatMap((step): ChatPassage[] =>
-    step.kind === 'search' ? step.passages : [],
-  )
+  const passages = steps.flatMap((step): ChatCitable[] => citablesOf(step))
   if (error === null && text !== '') report('check')
   // The answer may cite a passage an earlier question found; the history gave the model those too.
   const resolved = resolveCitations(text, [...history.passages, ...passages])
@@ -275,6 +324,7 @@ async function answer(asked: Asked, world: QuestionWorld): Promise<Outcome> {
       decisionModel: decider === null ? 'off' : modelName('decision'),
       summaryModel: modelName('summary'),
       rewriteModel: modelName('rewrite'),
+      listingModel: modelName('listing'),
       rewriteInstructions: places.rewrite.text,
       instructions: places.answer.text,
     },
@@ -291,8 +341,25 @@ export async function askArchive(
   report?: (progress: ChatProgress) => void,
   world: QuestionWorld = ARCHIVE,
 ): Promise<ChatAnswer> {
-  const limit = await overLimit(asker, world.store)
-  if (limit !== null) return { ok: false, problem: limit }
+  // Before anything waits, so questions sent at once each see the ones before them.
+  const { arrival, done } = startAnswering(asker)
+  try {
+    const limit = await overLimit(asker, arrival, world.store)
+    if (limit !== null) return { ok: false, problem: limit }
+    return await answerAndKeep(input, asker, report, world)
+  } finally {
+    // The question is in the store by now, or was never answered.
+    done()
+  }
+}
+
+/** Answers a question that is within the limits, and writes its trace and what it cost. */
+async function answerAndKeep(
+  input: ChatQuestion,
+  asker: Asker,
+  report: ((progress: ChatProgress) => void) | undefined,
+  world: QuestionWorld,
+): Promise<ChatAnswer> {
   if ((missingKey('chat') ?? missingKey('embedding')) !== null) {
     return { ok: false, problem: 'not-set-up' }
   }

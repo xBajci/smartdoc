@@ -5,9 +5,14 @@ import { getAnswerer } from './answerer'
 import {
   CALCULATION_TOOL,
   CALCULATIONS_USED_UP,
+  LISTING_FAILED,
+  LISTING_TOOL,
+  LISTINGS_USED_UP,
   SEARCH_TOOL,
   SEARCHES_USED_UP,
+  unknownCategory,
 } from './instructions'
+import type { ListingRequest, ListingStep } from './listing'
 import type { SearchStep } from './retrieval'
 import { chatSettings } from './settings'
 
@@ -36,6 +41,18 @@ const calculate = (skript: string): Call => ({
   input: { skript, parametry: { castky: [870000, 240000] } },
 })
 const search = (dotaz: string): Call => ({ tool: SEARCH_TOOL, input: { dotaz } })
+const list = (kategorie: string | null = null): Call => ({
+  tool: LISTING_TOOL,
+  input: {
+    slova: 'dar daru dary',
+    co_vypsat: 'dary obce: příjemce a částka',
+    kategorie,
+    od_roku: 2025,
+    do_roku: null,
+  },
+})
+/** The tools every step offers, in the order the model is told them. */
+const TOOLS = [SEARCH_TOOL, LISTING_TOOL, CALCULATION_TOOL]
 const GOOD = 'return parametry.castky[0] + parametry.castky[1]'
 const BROKEN = 'return (parametry.castky[0] +'
 
@@ -52,6 +69,8 @@ let kept: { role: string }[]
 let steps: ChatTraceStep[]
 /** For every search the model ran: whether it was told to be the last one. */
 let lastSearches: boolean[]
+/** What the model asked every listing that was made for. */
+let listed: ListingRequest[]
 
 async function answer(replies: Reply[], limits: Partial<ReturnType<typeof chatSettings>> = {}) {
   scripted.model = new MockLanguageModelV4({
@@ -98,6 +117,7 @@ async function answer(replies: Reply[], limits: Partial<ReturnType<typeof chatSe
     settings: {
       ...chatSettings(),
       maxSearches: 2,
+      maxListings: 1,
       maxCalculations: 2,
       maxErroredRuns: 2,
       ...limits,
@@ -106,6 +126,10 @@ async function answer(replies: Reply[], limits: Partial<ReturnType<typeof chatSe
     search: async (query, last) => {
       lastSearches.push(last)
       return found(query)
+    },
+    list: async (request) => {
+      listed.push(request)
+      return listing(request)
     },
     trace: (step) => steps.push(step),
   })
@@ -136,7 +160,65 @@ const found = (query: string): SearchStep => ({
   ],
 })
 
+/** A listing of two gifts from one piece; the category "Neznámá" is one the archive does not have. */
+const listing = (request: ListingRequest): ListingStep => {
+  if (request.category === 'Rozbitá') throw new Error('The database is gone.')
+  const asked = {
+    kind: 'listing' as const,
+    task: request.task,
+    words: request.words,
+    category: request.category,
+    fromYear: request.fromYear,
+    toYear: request.toYear,
+    durationMs: 0,
+  }
+  if (request.category === 'Neznámá') {
+    return {
+      ...asked,
+      matched: 0,
+      pieces: [],
+      items: [],
+      calls: [],
+      error: unknownCategory('Neznámá', ['Zápisy']),
+      ran: false,
+    }
+  }
+  return {
+    ...asked,
+    matched: 1,
+    pieces: [
+      {
+        number: 7,
+        chunkId: 70,
+        documentId: 'usneseni',
+        documentTitle: 'Usnesení rady',
+        page: 2,
+        year: 2025,
+      },
+    ],
+    items: [
+      { number: 7, text: 'Dar 5 000 Kč pro SONS Přerov.', amount: 5000 },
+      { number: 7, text: 'Dar 10 000 Kč pro Domov Alzheimer.', amount: 10000 },
+    ],
+    calls: [
+      {
+        model: 'fake:listing',
+        pieces: 1,
+        items: 2,
+        error: null,
+        durationMs: 0,
+        inputTokens: 100,
+        outputTokens: 10,
+        costUsd: null,
+      },
+    ],
+    error: null,
+    ran: true,
+  }
+}
+
 const calculations = () => steps.flatMap((step) => (step.kind === 'calculation' ? [step] : []))
+const listings = () => steps.flatMap((step) => (step.kind === 'listing' ? [step] : []))
 
 describe('the chat model and its calculations', () => {
   beforeEach(() => {
@@ -147,6 +229,7 @@ describe('the chat model and its calculations', () => {
     kept = []
     steps = []
     lastSearches = []
+    listed = []
     usage = { ...usage, inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 } }
     delete process.env.AI_PRICES
   })
@@ -173,8 +256,8 @@ describe('the chat model and its calculations', () => {
     // The first search comes as the model's own call of the search tool and what it found.
     expect(roles[0]).toEqual(['system', 'user', 'assistant', 'tool'])
     // Both steps offer the same tools, so the provider can serve the second from its cache.
-    expect(offered[0]).toEqual({ tools: [SEARCH_TOOL, CALCULATION_TOOL], choice: 'auto' })
-    expect(offered[1]).toEqual({ tools: [SEARCH_TOOL, CALCULATION_TOOL], choice: 'auto' })
+    expect(offered[0]).toEqual({ tools: TOOLS, choice: 'auto' })
+    expect(offered[1]).toEqual({ tools: TOOLS, choice: 'auto' })
     expect(calculations()).toMatchObject([{ result: '1110000', error: null, ran: true }])
   })
 
@@ -205,9 +288,7 @@ describe('the chat model and its calculations', () => {
 
   it('never changes the tools; a used-up tool says so when called', async () => {
     await answer([[calculate(GOOD)], [calculate(GOOD)], [calculate(GOOD)], 'Hotovo.'])
-    expect(
-      offered.every((step) => step.tools.join() === `${SEARCH_TOOL},${CALCULATION_TOOL}`),
-    ).toBe(true)
+    expect(offered.every((step) => step.tools.join() === TOOLS.join())).toBe(true)
     expect(calculations().map((step) => step.ran)).toEqual([true, true, false])
     expect(calculations()[2]?.error).toBe(CALCULATIONS_USED_UP)
   })
@@ -243,7 +324,7 @@ describe('the chat model and its calculations', () => {
   })
 
   it('makes the model answer in the last step, however many calls it wasted', async () => {
-    const limits = { maxSearches: 1, maxCalculations: 1, maxErroredRuns: 1 }
+    const limits = { maxSearches: 1, maxListings: 0, maxCalculations: 1, maxErroredRuns: 1 }
     // The scripted model calls a tool whenever it is told to; a real one answers when it may not.
     const text = await answer(
       [...Array.from({ length: 5 }, () => [search('znovu')]), 'Hotovo.'],
@@ -270,8 +351,84 @@ describe('the chat model and its calculations', () => {
 
   it('makes the model answer when nothing is left to use', async () => {
     // The first search used up the only search.
-    await answer([[calculate(GOOD)], 'Hotovo.'], { maxSearches: 1, maxCalculations: 1 })
-    expect(offered[1]).toEqual({ tools: [SEARCH_TOOL, CALCULATION_TOOL], choice: 'none' })
+    await answer([[calculate(GOOD)], 'Hotovo.'], {
+      maxSearches: 1,
+      maxListings: 0,
+      maxCalculations: 1,
+    })
+    expect(offered[1]).toEqual({ tools: TOOLS, choice: 'none' })
+  })
+
+  it('gives the model the items of a listing, each with the number of its piece', async () => {
+    const text = await answer([[list('Zápisy')], [calculate(GOOD)], 'Celkem 15 000 Kč [7].'])
+    expect(listed).toEqual([
+      {
+        words: 'dar daru dary',
+        task: 'dary obce: příjemce a částka',
+        category: 'Zápisy',
+        fromYear: 2025,
+        toYear: null,
+      },
+    ])
+    // The model read the listing before it calculated: the short list, not the pieces.
+    expect(results).toContainEqual(
+      [
+        'Výpis: 2 položek z 1 úryvků v 1 dokumentech.',
+        '',
+        '[7] Usnesení rady, strana 2, rok 2025: Dar 5 000 Kč pro SONS Přerov. (částka: 5000)',
+        '[7] Usnesení rady, strana 2, rok 2025: Dar 10 000 Kč pro Domov Alzheimer. (částka: 10000)',
+        '',
+        // The only listing of this test is used up.
+        'Další výpis pro tuto otázku už nemáš.',
+      ].join('\n'),
+    )
+    // The listing follows the model call that asked for it, as a search does.
+    expect(steps.map((step) => step.kind)).toEqual([
+      'model',
+      'listing',
+      'model',
+      'calculation',
+      'model',
+    ])
+    expect(steps[0]).toMatchObject({ listings: 1, searches: [], calculations: 0 })
+    expect(text).toBe('Celkem 15 000 Kč [7].')
+  })
+
+  it('refuses a listing after the listings are used up, and the trace says so', async () => {
+    await answer([[list()], [list()], 'Hotovo.'])
+    expect(listed).toHaveLength(1)
+    expect(listings().map((step) => step.ran)).toEqual([true, false])
+    expect(listings()[1]?.error).toBe(LISTINGS_USED_UP)
+    expect(results.at(-1)).toBe(LISTINGS_USED_UP)
+  })
+
+  it('does not count a listing of a category the archive does not have', async () => {
+    await answer([[list('Neznámá')], [list('Zápisy')], 'Hotovo.'])
+    // The model was told the categories, asked again, and the one listing it may have ran.
+    expect(listings().map((step) => step.ran)).toEqual([false, true])
+    expect(results).toContainEqual(
+      `${unknownCategory('Neznámá', ['Zápisy'])}\n\nZbývající výpisy pro tuto otázku: 1.`,
+    )
+  })
+
+  it('counts a listing that broke and leaves it in the trace, so the model cannot ask for it forever', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    await answer([[list('Rozbitá')], [list('Zápisy')], 'Hotovo.'])
+    vi.restoreAllMocks()
+    expect(listings().map((step) => [step.ran, step.error])).toEqual([
+      [true, LISTING_FAILED],
+      [false, LISTINGS_USED_UP],
+    ])
+    expect(results).toContainEqual(`${LISTING_FAILED}\n\nDalší výpis pro tuto otázku už nemáš.`)
+  })
+
+  it('runs only as many of the listings asked for at once as the limit allows', async () => {
+    await answer([[list(), list(), list()], 'Hotovo.'])
+    expect(listed).toHaveLength(1)
+    // The refused ones end at once, so they come first in the trace.
+    expect(listings().filter((step) => step.ran)).toHaveLength(1)
+    expect(listings().filter((step) => step.error === LISTINGS_USED_UP)).toHaveLength(2)
+    expect(steps[0]).toMatchObject({ listings: 3 })
   })
 
   it('parameters nested deep reach the script as text, and the next calculation runs', async () => {

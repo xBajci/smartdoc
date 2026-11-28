@@ -6,6 +6,7 @@ import chatPocitani from './chat/pocitani.md?raw'
 import chatPreformulovani from './chat/preformulovani.md?raw'
 import chatShrnuti from './chat/shrnuti.md?raw'
 import chatSystem from './chat/system.md?raw'
+import chatVypis from './chat/vypis.md?raw'
 import { parseSkillFile, type LoadedSkill, type SkillDefinition } from './types'
 import zpracovaniCteniStrany from './zpracovani/cteni-strany.md?raw'
 import zpracovaniDatumDokumentu from './zpracovani/datum-dokumentu.md?raw'
@@ -27,6 +28,7 @@ export const SKILLS: readonly SkillDefinition[] = [
   parseSkillFile('chat/preformulovani', chatPreformulovani),
   parseSkillFile('chat/hledani', chatHledani),
   parseSkillFile('chat/glosar', chatGlosar),
+  parseSkillFile('chat/vypis', chatVypis),
   parseSkillFile('chat/pocitani', chatPocitani),
   parseSkillFile('chat/odpoved-a-citace', chatOdpovedACitace),
   parseSkillFile('chat/hodnoceni-uryvku', chatHodnoceniUryvku),

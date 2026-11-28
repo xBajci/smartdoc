@@ -36,8 +36,11 @@ const tooLong = () => failed(`Skript běžel déle než ${SCRIPT_TIME_MS / 1000}
  * its own to start it from. It loads QuickJS from the packages on disk, found
  * from here.
  */
+// `__name` is a helper esbuild leaves calls to in a function it was told to keep the name of
+// (tsx does, for the commands); the text of the function below is all the worker gets.
 const WORKER_SOURCE = `
 const { parentPort, workerData } = require('node:worker_threads');
+const __name = (named) => named;
 (${sandboxWorker.toString()})({ load: (url) => import(url), port: parentPort, setup: workerData });
 `
 
