@@ -3,6 +3,7 @@ import type { ModelCall } from '../../ai/types'
 import type { ChatProgress, ChatQuestion, ChatUpdate } from '../../chat/types'
 import { defaultSkills } from '../ai/skills'
 import { SUMMARY_LEAD } from './history'
+import { listFromArchive } from './listing'
 import {
   answerQuestion,
   askArchive,
@@ -105,10 +106,45 @@ const search: QuestionWorld['search'] = async (_question, query, _scope, tools) 
   }
 }
 
+/**
+ * A listing over two pieces of the minutes, whatever the words: the listing is
+ * the real one, only the archive it reads is replaced. The first piece is the
+ * one the search finds too.
+ */
+const list: QuestionWorld['list'] = (request, scope, tools) =>
+  listFromArchive(request, scope, {
+    ...tools,
+    find: async () => ({
+      matched: 2,
+      pieces: [
+        {
+          chunkId: 7,
+          documentId: 'rozpocet-2025',
+          documentTitle: 'Rozpočet 2025',
+          page: 3,
+          position: 0,
+          year: 2025,
+          text: 'Na opravu chodníků jde 870 000 Kč.',
+        },
+        {
+          chunkId: 8,
+          documentId: 'rozpocet-2025',
+          documentTitle: 'Rozpočet 2025',
+          page: 4,
+          position: 1,
+          year: 2025,
+          text: 'Na opravu cest jde 130 000 Kč.',
+        },
+      ],
+    }),
+  })
+
 const world = (): QuestionWorld => ({
   store: memory.store,
   skills: async () => defaultSkills(),
+  categories: async () => [{ id: 'rozpocty', name: 'Rozpočty' }],
   search,
+  list,
 })
 
 const question = (text: string, conversationId?: string): ChatQuestion => ({
@@ -143,11 +179,12 @@ describe('a question to the chat', () => {
     vi.stubEnv('AI_CHAT_MODEL', 'fake:chat')
     vi.stubEnv('AI_REWRITE_MODEL', 'fake:rewrite')
     vi.stubEnv('AI_SUMMARY_MODEL', 'fake:summary')
+    vi.stubEnv('AI_LISTING_MODEL', 'fake:listing')
     vi.stubEnv('AI_EMBEDDING_MODEL', 'fake:embedding')
     vi.stubEnv('AI_DECISION_MODEL', 'fake:decision')
     vi.stubEnv(
       'AI_PRICES',
-      '{"fake:chat":[1,2],"fake:rewrite":[1,2],"fake:summary":[1,2],"fake:embedding":[1,0],"fake:decision":[1,0]}',
+      '{"fake:chat":[1,2],"fake:rewrite":[1,2],"fake:summary":[1,2],"fake:listing":[1,2],"fake:embedding":[1,0],"fake:decision":[1,0]}',
     )
     vi.stubEnv('MLFLOW_TRACKING_URI', '')
     // The stand-in model that fails says so on the console, as a real failure would.
@@ -213,6 +250,79 @@ describe('a question to the chat', () => {
     const search = calls.slice(1, 4).reduce((sum, call) => sum + (call.costUsd ?? 0), 0)
     expect(trace.costUsd).toBeCloseTo(0.0012 + 0.0012 + search, 9)
     expect(search).toBeGreaterThan(0.00003)
+  })
+
+  it('answers a question for all of something from a listing, and cites the pieces it read', async () => {
+    const progress: ChatProgress[] = []
+    const answer = await askArchive(
+      question('Vypiš opravu'),
+      VISITOR,
+      (step) => progress.push(step),
+      world(),
+    )
+    expect(answer).toMatchObject({
+      ok: true,
+      text: 'Položek ve výpisu: 2. Celkem 1 000 000 Kč [1][2]',
+      // The piece the search found keeps its number; the other one follows it.
+      sources: [
+        { documentId: 'rozpocet-2025', page: 3 },
+        { documentId: 'rozpocet-2025', page: 4 },
+      ],
+    })
+    expect(kinds()).toEqual([
+      'rewrite',
+      'search',
+      'model',
+      'listing',
+      'model',
+      'calculation',
+      'model',
+    ])
+    const listing = last().question.steps.find((step) => step.kind === 'listing')
+    expect(listing).toMatchObject({
+      words: 'opravu',
+      matched: 2,
+      ran: true,
+      pieces: [{ number: 1 }, { number: 2 }],
+      items: [
+        { number: 1, text: 'Na opravu chodníků jde 870 000 Kč.', amount: 870000 },
+        { number: 2, text: 'Na opravu cest jde 130 000 Kč.', amount: 130000 },
+      ],
+    })
+    // The listing model is one more call, told the skills of its own place.
+    expect(operations()).toEqual([
+      'rewrite',
+      'embed',
+      'weigh',
+      'rerank',
+      'chat',
+      'list',
+      'chat',
+      'chat',
+    ])
+    const call = last().calls.find((item) => item.operation === 'list')
+    expect(call).toMatchObject({ use: 'chat-listing', model: 'fake:listing', costUsd: 0.0012 })
+    expect(call?.skills).toContainEqual({ key: 'chat/vypis', version: 0 })
+    expect(last().question.setup).toMatchObject({ maxListings: 6, listingModel: 'fake:listing' })
+    expect(progress).toEqual(['search', 'rank', 'read', 'list', 'read', 'check', 'sources'])
+  })
+
+  it('lets a later question cite what a listing read, and numbers its passages on', async () => {
+    const conversationId = await asked('Vypiš opravu')
+    await ask('Kolik stojí oprava chodníků? jinak', conversationId)
+    const { setup, steps } = last().question
+    // The two pieces of the listing can be cited; the search found the first of them again.
+    expect(setup).toMatchObject({ historyPassages: 3 })
+    const found = steps.flatMap((step) => (step.kind === 'search' ? step.passages : []))
+    expect(found.map((passage) => passage.number)).toEqual([3, 3])
+  })
+
+  it('tells the model the categories a listing can be held to', async () => {
+    await ask('Kolik stojí oprava chodníků?')
+    expect(last().question.setup.instructions).toContain('Kategorie archivu: Rozpočty.')
+    expect(last().question.setup.instructions).toContain(
+      'Nástroj pro výpis z archivu se jmenuje vypis_z_archivu.',
+    )
   })
 
   it('tells what it starts doing, in the order it does it', async () => {
@@ -347,6 +457,55 @@ describe('a question to the chat', () => {
       problem: 'daily-limit',
     })
     expect(memory.kept).toHaveLength(3)
+  })
+
+  it('counts questions sent at once from the moment they come, so they cannot all pass the limit', async () => {
+    vi.stubEnv('CHAT_HOURLY_LIMIT', '2')
+    vi.stubEnv('CHAT_DAILY_LIMIT', '100')
+    // None of the five is written before all of them have been checked.
+    const burst = await Promise.all(
+      Array.from({ length: 5 }, (_, index) => ask(`Otázka ${index + 1}?`)),
+    )
+    expect(burst.map((answer) => (answer.ok ? 'ok' : answer.problem))).toEqual([
+      'ok',
+      'ok',
+      'hourly-limit',
+      'hourly-limit',
+      'hourly-limit',
+    ])
+    expect(memory.kept.map(({ question }) => question.question)).toEqual(['Otázka 1?', 'Otázka 2?'])
+    // The questions being answered are no longer counted twice once they are written.
+    expect(await ask('Další otázka?')).toEqual({ ok: false, problem: 'hourly-limit' })
+    const other: Asker = { admin: false, hash: 'navstevnik-2' }
+    expect(await ask('Otázka jiného návštěvníka?', undefined, other)).toMatchObject({ ok: true })
+  })
+
+  it('counts questions sent at once by many visitors against the daily limit', async () => {
+    vi.stubEnv('CHAT_HOURLY_LIMIT', '100')
+    vi.stubEnv('CHAT_DAILY_LIMIT', '3')
+    const burst = await Promise.all(
+      Array.from({ length: 5 }, (_, index) =>
+        ask('Otázka?', undefined, { admin: false, hash: `navstevnik-${index}` }),
+      ),
+    )
+    expect(burst.map((answer) => (answer.ok ? 'ok' : answer.problem))).toEqual([
+      'ok',
+      'ok',
+      'ok',
+      'daily-limit',
+      'daily-limit',
+    ])
+    expect(memory.kept).toHaveLength(3)
+  })
+
+  it('stops counting a question that failed or was refused, so the next one is not held back', async () => {
+    vi.stubEnv('CHAT_HOURLY_LIMIT', '2')
+    vi.stubEnv('AI_CHAT_MODEL', 'openai:gpt-test')
+    vi.stubEnv('OPENAI_API_KEY', '')
+    // Not set up: nothing is answered and nothing is written.
+    await Promise.all([ask('První?'), ask('Druhá?'), ask('Třetí?')])
+    vi.stubEnv('AI_CHAT_MODEL', 'fake:chat')
+    expect(await ask('Čtvrtá?')).toMatchObject({ ok: true })
   })
 
   it('has no limit for the administrator, whose questions count for nobody', async () => {

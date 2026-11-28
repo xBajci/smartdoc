@@ -206,6 +206,49 @@ test.describe('Ladění chatu', () => {
     await expect(trace.locator('.trace-setup')).toContainText('spocitej')
   })
 
+  test('Výpis je v postupu otázky se slovy, přečtenými úryvky a položkami', async ({ page }) => {
+    await signIn(page)
+    await openAdminPage(page, 'Ladění chatu')
+    await tryQuestion(page, 'Vypiš osvětlení dotace')
+
+    // The rewrite and the first search, a step that asks for the listing, the listing,
+    // a step that asks for the calculation, the calculation, the answer.
+    const trace = questionTraces(page).first()
+    const steps = trace.locator('.trace-step')
+    await expect(steps).toHaveCount(7)
+    await expect(steps.nth(2)).toContainText('Krok 1: volání modelu')
+    await expect(steps.nth(2)).toContainText('Model žádá výpis: 1×')
+    const listing = trace.locator('.trace-step--listing')
+    await expect(listing).toHaveCount(1)
+    await expect(steps.nth(3)).toHaveClass(/trace-step--listing/)
+    await expect(listing).toContainText('Výpis: „Vypiš osvětlení dotace“')
+    await expect(listing).toContainText('slova: osvětlení dotace')
+    await expect(listing).toContainText('fake:listing')
+    await expect(listing).toContainText('přečteno úryvků: 2 z 2 nalezených, dokumentů: 1')
+    await expect(listing).toContainText('volání modelu: 1, z toho selhalo: 0')
+    await expect(listing).toContainText('Položky, které dostal model: 2')
+    const items = listing.locator('.trace-passages > li')
+    await expect(items).toHaveCount(2)
+    await expect(items.nth(0)).toContainText('Zápis z 9. zasedání zastupitelstva')
+    await expect(items.nth(0)).toContainText('strana 2')
+    await expect(items.nth(0)).toContainText('částka: 870 000')
+    await expect(items.nth(0)).toContainText('Práce provede firma Elektro Haná za 870 000 Kč')
+    await expect(items.nth(1)).toContainText('strana 3')
+    await expect(items.nth(1)).toContainText('částka: 240 000')
+    await expect(listing).toContainText('započítaný výpis')
+    await expect(steps.nth(4)).toContainText('Model žádá výpočet: 1×')
+    await expect(steps.nth(5).locator('pre').nth(2)).toHaveText('1110000')
+    await expect(steps.nth(6)).toContainText('Celkem 1 110 000 Kč')
+
+    await trace.getByText('Nastavení a zadání, se kterým otázka běžela').click()
+    await expect(trace.locator('.trace-setup')).toContainText('maxListings')
+    await expect(trace.locator('.trace-setup')).toContainText('vypis_z_archivu')
+
+    // What the listing cost is in the costs, under the model that read the pieces.
+    await openAdminPage(page, 'Náklady')
+    await expect(page.getByRole('row').filter({ hasText: 'fake:listing' }).first()).toBeVisible()
+  })
+
   test('Skript s chybou se do výpočtů nezapočítá a model ho opraví', async ({ page }) => {
     await signIn(page)
     await openAdminPage(page, 'Ladění chatu')

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, sql, type SQL } from 'drizzle-orm'
+import { and, count, eq, gte, inArray, isNotNull, lte, sql, type SQL } from 'drizzle-orm'
 import { searchWords } from '../../archive/query'
 import type {
   ChatBaselinePassage,
@@ -66,6 +66,74 @@ export async function searchByWords(
     .orderBy(score, documentChunks.id)
     .limit(limit)
   return rows.map((row, index) => ({ ...row, rank: index + 1, score: -row.score }))
+}
+
+/** Which documents a listing reads, besides the scope of the question. */
+export interface ListingFilter {
+  categoryId: string | null
+  /** Years of the documents, both ends included. A document without a year is outside every range. */
+  fromYear: number | null
+  toYear: number | null
+}
+
+/** A piece a listing reads: found by words, with its text. */
+export interface FoundPiece {
+  chunkId: number
+  documentId: string
+  documentTitle: string
+  page: number | null
+  /** Order of the piece inside its document. */
+  position: number
+  year: number | null
+  text: string
+}
+
+/**
+ * Every piece that holds any of the words, best by BM25 first, `limit` at
+ * most; `matched` counts them before the cut. This is the word branch without
+ * its small limit and without a reranker: a listing reads all of them. The
+ * words are matched as written (see `cs_simple`), so "dar" does not find "dary".
+ */
+export async function findAllByWords(
+  words: string,
+  scope: SearchScope,
+  filter: ListingFilter,
+  limit: number,
+): Promise<{ pieces: FoundPiece[]; matched: number }> {
+  if (searchWords(words).length === 0) return { pieces: [], matched: 0 }
+  const text = words.slice(0, MAX_QUERY_CHARACTERS)
+  const score = sql<number>`${documentChunks.indexed} <@> to_bm25query(${text}, ${BM25_INDEX})`
+  const where = and(
+    allowed(scope),
+    sql`${score} < 0`,
+    filter.categoryId === null ? undefined : eq(documents.categoryId, filter.categoryId),
+    filter.fromYear === null ? undefined : gte(documents.issuedYear, filter.fromYear),
+    filter.toYear === null ? undefined : lte(documents.issuedYear, filter.toYear),
+  )
+  const database = getDatabase()
+  const [pieces, total] = await Promise.all([
+    database
+      .select({
+        chunkId: documentChunks.id,
+        documentId: documents.id,
+        documentTitle: documents.title,
+        page: documentChunks.page,
+        position: documentChunks.position,
+        year: documents.issuedYear,
+        text: documentChunks.text,
+      })
+      .from(documentChunks)
+      .innerJoin(documents, eq(documents.id, documentChunks.documentId))
+      .where(where)
+      .orderBy(score, documentChunks.id)
+      .limit(limit),
+    database
+      .select({ matched: count() })
+      .from(documentChunks)
+      .innerJoin(documents, eq(documents.id, documentChunks.documentId))
+      .where(where),
+  ])
+  return { pieces, matched: total[0]?.matched ?? 0 }
 }
 
 /** The meaning branch: the pieces whose embedding lies closest to the embedding of the query. */

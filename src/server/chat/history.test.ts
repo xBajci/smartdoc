@@ -72,6 +72,30 @@ const traced = (number: number, numbers: number[], messages: ModelMessage[] | nu
   messages,
 })
 
+/** A listing that read the pieces with these numbers and found a gift in the first of them. */
+const listed = (...numbers: number[]): ChatTraceStep => ({
+  kind: 'listing',
+  task: 'dary obce',
+  words: 'dar dary',
+  category: null,
+  fromYear: null,
+  toYear: null,
+  matched: numbers.length,
+  pieces: numbers.map((number) => ({
+    number,
+    chunkId: number,
+    documentId: 'usneseni',
+    documentTitle: 'Usnesení rady',
+    page: 1,
+    year: 2025,
+  })),
+  items: [{ number: numbers[0] ?? 0, text: 'Dar 5 000 Kč pro SONS Přerov.', amount: 5000 }],
+  calls: [],
+  error: null,
+  ran: true,
+  durationMs: 0,
+})
+
 describe('conversationHistory', () => {
   it('sends the stored messages of every earlier question again, unchanged and oldest first', () => {
     const first: ModelMessage[] = [
@@ -103,6 +127,28 @@ describe('conversationHistory', () => {
       { role: 'user', content: 'Otázka 1' },
       { role: 'assistant', content: 'Odpověď 1' },
     ])
+  })
+
+  it('lets the next question cite the pieces a listing found an item in, and numbers on after all it read', () => {
+    const trace = { ...traced(1, [1, 2]), steps: [searched(1, 2), listed(3, 4, 5)] }
+    const history = conversationHistory([trace])
+    // The model saw an item of piece 3 only; pieces 4 and 5 were read and held nothing.
+    expect(history.passages.map((item) => item.number)).toEqual([1, 2, 3])
+    expect(history.firstNumber).toBe(6)
+  })
+
+  it('tells the rewrite model the items of a listing, not the pieces it read', () => {
+    const trace = { ...traced(1, []), steps: [listed(3, 4)] }
+    const [, archive] = conversationHistory([trace]).forRewrite
+    expect(archive?.text).toBe(
+      [
+        'Výpis: 1 položek z 2 úryvků v 1 dokumentech.',
+        '',
+        '[3] Usnesení rady, strana 1, rok 2025: Dar 5 000 Kč pro SONS Přerov. (částka: 5000)',
+        '',
+        'Odpověď: Odpověď 1',
+      ].join('\n'),
+    )
   })
 
   it('tells the rewrite model the passages of each question as text, with the answer', () => {

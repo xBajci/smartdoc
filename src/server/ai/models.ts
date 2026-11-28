@@ -11,6 +11,7 @@ export type ModelRole =
   | 'description'
   | 'rewrite'
   | 'summary'
+  | 'listing'
   | 'chat'
   | 'embedding'
   | 'decision'
@@ -34,6 +35,8 @@ const SETTINGS: Record<ModelRole, { variable: string; fallback: string }> = {
   rewrite: { variable: 'AI_REWRITE_MODEL', fallback: 'openai:gpt-6-luna' },
   // Sums up a chat conversation that grew past CHAT_HISTORY_TOKENS.
   summary: { variable: 'AI_SUMMARY_MODEL', fallback: 'openai:gpt-6-luna' },
+  // Reads every piece a listing found and lists the items that belong to its task; many small calls.
+  listing: { variable: 'AI_LISTING_MODEL', fallback: 'openai:gpt-6-luna' },
   // Answers visitors' questions from pieces of documents; must be able to call a tool.
   chat: { variable: 'AI_CHAT_MODEL', fallback: 'openai:gpt-6.1-terra' },
   // Turns a text into a vector of 1536 numbers, for the search by meaning.

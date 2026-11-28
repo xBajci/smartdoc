@@ -1,7 +1,7 @@
 Feature: Ladění chatu
   Správce vidí otázky z chatu po rozhovorech. U každé otázky vidí celý postup: historii, kterou
   model dostal, volání modelu, hledání v obou větvích, váhy větví, skóre rerankeru, úryvky pro
-  model, výpočty a konečnou odpověď. Může položit zkušební otázku, a to i do otevřeného rozhovoru.
+  model, výpisy, výpočty a konečnou odpověď. Může položit zkušební otázku, a to i do otevřeného rozhovoru.
   Návštěvník může každou odpověď ohodnotit. Správce hodnocení vidí u otázky a rozhovory podle něj filtruje.
 
   Scenario: Bez přihlášení není postup otázek vidět
@@ -30,6 +30,19 @@ Feature: Ladění chatu
     And krok 2 je volání modelu s odpovědí
     And krok 1 neukazuje žádné tokeny z cache a krok 2 ukazuje, kolik vstupních tokenů přišlo z cache
     And nastavení ukazuje maxCalculations a maxErroredRuns a zadání pro model jmenuje nástroj "spocitej"
+
+  Scenario: Výpis je v postupu otázky se slovy, přečtenými úryvky a položkami
+    Given správce je na stránce "Ladění chatu"
+    When položí zkušební otázku "Vypiš osvětlení dotace"
+    Then po prvním hledání je krok 1, volání modelu, který žádá 1 výpis
+    And po něm je výpis se slovy "osvětlení dotace" a modelem "fake:listing"
+    And výpis ukazuje 2 přečtené úryvky ze 2 nalezených a 1 volání modelu
+    And výpis ukazuje položku s částkou 870 000 a položku s částkou 240 000
+    And výpis je označený "započítaný výpis"
+    And po výpisu model žádá 1 výpočet a poslední krok odpoví "Celkem 1 110 000 Kč"
+    And nastavení ukazuje maxListings a zadání pro model jmenuje nástroj "vypis_z_archivu"
+    When správce otevře "Náklady"
+    Then vidí řádek modelu výpisu "fake:listing"
 
   Scenario: Skript s chybou se do výpočtů nezapočítá a model ho opraví
     Given správce je na stránce "Ladění chatu"

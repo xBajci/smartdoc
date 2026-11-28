@@ -7,12 +7,23 @@ import { languageModel, modelName, modelSetting } from '../ai/models'
 import {
   CALCULATION_TOOL,
   CALCULATIONS_USED_UP,
+  LISTING_FAILED,
+  LISTING_TOOL,
+  LISTINGS_USED_UP,
+  listingsLeft,
   NOTHING_FOUND,
   PARAMETERS_NOT_JSON,
   SEARCH_TOOL,
   SEARCHES_USED_UP,
   scriptFailed,
 } from './instructions'
+import {
+  listingForModel,
+  MAX_TASK_CHARACTERS,
+  MAX_WORDS_CHARACTERS,
+  type ListingRequest,
+  type ListingStep,
+} from './listing'
 import { chatTelemetry } from './mlflow'
 import { passagesForModel, type SearchStep } from './retrieval'
 import { MAX_SCRIPT_CHARACTERS, parametersAsJson, runInSandbox, type ScriptRun } from './sandbox'
@@ -35,6 +46,8 @@ export interface AnswerInput {
    * searches of the question are counted here and nowhere else.
    */
   search: (query: string, last: boolean) => Promise<SearchStep>
+  /** Makes one listing: every piece with the words is read and its items come back. */
+  list: (request: ListingRequest) => Promise<ListingStep>
   /** Receives every model call and every search as it ends, so a failed run still leaves a trace. */
   trace: (step: ChatTraceStep) => void
 }
@@ -55,21 +68,29 @@ const aiAnswerer: Answerer = async ({
   settings,
   found,
   search,
+  list,
   trace,
 }) => {
   const model = modelName('chat')
-  /** Searches and calculations of the step that is running; they follow its model call in the trace. */
+  /** Searches, listings and calculations of the step that is running; they follow its model call in the trace. */
   let searched: SearchStep[] = []
+  let listed: ListingStep[] = []
   let calculated: CalculationStep[] = []
   /** Searches of the running step that came after the searches were used up. */
   let refused: string[] = []
   let stepStarted = Date.now()
   const searches = searchBudget(settings, found)
   const calculations = calculationBudget(settings)
-  // Every step but the last uses up a search, a calculation or an errored run; a call
-  // refused for a used-up limit wastes a step, and the margin leaves room for a few.
+  const listings = listingBudget(settings)
+  // Every step but the last uses up a search, a listing, a calculation or an errored run; a
+  // call refused for a used-up limit wastes a step, and the margin leaves room for a few.
   const maxSteps =
-    settings.maxSearches + settings.maxCalculations + settings.maxErroredRuns + 1 + REFUSAL_MARGIN
+    settings.maxSearches +
+    settings.maxListings +
+    settings.maxCalculations +
+    settings.maxErroredRuns +
+    1 +
+    REFUSAL_MARGIN
 
   try {
     const asked: ModelMessage = { role: 'user', content: question }
@@ -106,6 +127,55 @@ const aiAnswerer: Answerer = async ({
             return searchResult(step)
           },
         }),
+        [LISTING_TOOL]: tool({
+          description:
+            'Projde všechny kousky dokumentů archivu, které obsahují zadaná slova, a vrátí seznam položek k zadání s čísly úryvků. Je pro otázky na všechno, na výčet, počet nebo součet přes víc dokumentů; hledání vrací jen pár nejlepších úryvků.',
+          inputSchema: z.object({
+            slova: z
+              .string()
+              .max(MAX_WORDS_CHARACTERS)
+              .describe(
+                'Slova, podle kterých se kousky najdou, oddělená mezerou. Stačí, aby kousek obsahoval jedno z nich. Uveď všechny tvary slova a synonyma úřadu: „dar daru dary darů darem“.',
+              ),
+            co_vypsat: z
+              .string()
+              .max(MAX_TASK_CHARACTERS)
+              .describe(
+                'Co se má z kousků vypsat, jednou větou: „finanční dary, které obec schválila: příjemce, částka, datum“.',
+              ),
+            kategorie: z
+              .string()
+              .nullable()
+              .describe('Název kategorie archivu, na kterou výpis omezit; null pro všechny.'),
+            od_roku: z
+              .number()
+              .int()
+              .nullable()
+              .describe(
+                'První rok, ve kterém dokumenty vznikly; null bez omezení. Věc na určitý rok se často schvaluje v roce před ním.',
+              ),
+            do_roku: z
+              .number()
+              .int()
+              .nullable()
+              .describe('Poslední rok, ve kterém dokumenty vznikly; null bez omezení.'),
+          }),
+          execute: async ({ slova, co_vypsat, kategorie, od_roku, do_roku }) => {
+            const request: ListingRequest = {
+              words: slova,
+              task: co_vypsat,
+              category: kategorie,
+              fromYear: od_roku,
+              toYear: do_roku,
+            }
+            const step = await makeListing(listings, request, list)
+            listed.push(step)
+            // The model plans its next listings by how many it still has: one for each year, or one more try.
+            return step.error === LISTINGS_USED_UP
+              ? LISTINGS_USED_UP
+              : `${listingForModel(step)}\n\n${listingsLeft(listings.left())}`
+          },
+        }),
         [CALCULATION_TOOL]: calculationTool(calculations, (step) => calculated.push(step)),
       },
       stopWhen: stepCountIs(maxSteps),
@@ -116,14 +186,18 @@ const aiAnswerer: Answerer = async ({
         stepStarted = Date.now()
         const canSearch = searches.allowed()
         const canCalculate = calculations.allowed()
+        const canList = listings.allowed()
         // With nothing left to use, or in the last step, the model must answer from what it has.
-        if ((!canSearch && !canCalculate) || stepNumber >= maxSteps - 1) {
+        if ((!canSearch && !canCalculate && !canList) || stepNumber >= maxSteps - 1) {
           return { toolChoice: 'none' }
         }
         return {}
       },
       onStepEnd: (step) => {
-        const tools = [...searched, ...calculated].reduce((sum, item) => sum + item.durationMs, 0)
+        const tools = [...searched, ...listed, ...calculated].reduce(
+          (sum, item) => sum + item.durationMs,
+          0,
+        )
         if (searched.length > 0) searches.stepSearched()
         trace({
           kind: 'model',
@@ -133,12 +207,15 @@ const aiAnswerer: Answerer = async ({
           searches: searched.map((item) => item.query),
           ...(refused.length === 0 ? {} : { refusedSearches: refused }),
           calculations: calculated.length,
+          ...(listed.length === 0 ? {} : { listings: listed.length }),
           durationMs: Math.max(0, Date.now() - stepStarted - tools),
           ...spent(model, step.usage),
         })
         for (const item of searched) trace(item)
+        for (const item of listed) trace(item)
         for (const item of calculated) trace(item)
         searched = []
+        listed = []
         calculated = []
         refused = []
       },
@@ -146,8 +223,9 @@ const aiAnswerer: Answerer = async ({
     // All steps: `response` holds only the last one.
     return { text, messages: [asked, ...first, ...responseMessages] }
   } finally {
-    // Searches and calculations of a step that failed before it ended.
+    // Searches, listings and calculations of a step that failed before it ended.
     for (const item of searched) trace(item)
+    for (const item of listed) trace(item)
     for (const item of calculated) trace(item)
   }
 }
@@ -244,6 +322,68 @@ export function calculationBudget(
   }
 }
 
+/**
+ * Counts the listings of one question. Only a listing that ran is one: a
+ * listing refused for a category the archive does not have costs nothing, and
+ * the model may ask again with a category that is there.
+ */
+export function listingBudget(settings: Pick<ChatSettings, 'maxListings'>) {
+  let done = 0
+  /** Listings still going; each holds a place, so listings asked for at once cannot all slip in. */
+  let running = 0
+  const allowed = () => done + running < settings.maxListings
+  return {
+    allowed,
+    /** How many more listings may start now. */
+    left: () => Math.max(0, settings.maxListings - done - running),
+    reserve: () => {
+      if (!allowed()) return false
+      running += 1
+      return true
+    },
+    settle: (step: ListingStep) => {
+      running -= 1
+      if (step.ran) done += 1
+    },
+  }
+}
+
+/** A listing that did not run, with what the model is told instead of its items. */
+const refusedListing = (request: ListingRequest, error: string | null): ListingStep => ({
+  kind: 'listing',
+  task: request.task,
+  words: request.words,
+  category: request.category,
+  fromYear: request.fromYear,
+  toYear: request.toYear,
+  matched: 0,
+  pieces: [],
+  items: [],
+  calls: [],
+  error,
+  ran: false,
+  durationMs: 0,
+})
+
+/** Makes one listing when the budget allows it; a refused one is a step too, so the trace shows it. */
+async function makeListing(
+  budget: ReturnType<typeof listingBudget>,
+  request: ListingRequest,
+  list: (request: ListingRequest) => Promise<ListingStep>,
+): Promise<ListingStep> {
+  if (!budget.reserve()) return refusedListing(request, LISTINGS_USED_UP)
+  let step: ListingStep
+  try {
+    step = await list(request)
+  } catch (caught) {
+    // A listing that broke is a step too and counts, so the model cannot ask for it forever.
+    console.error('A listing of the chat failed:', caught)
+    step = { ...refusedListing(request, LISTING_FAILED), ran: true }
+  }
+  budget.settle(step)
+  return step
+}
+
 /** The tool the chat model calculates with; every run, refused ones too, goes to `record`. */
 export function calculationTool(
   budget: ReturnType<typeof calculationBudget>,
@@ -309,6 +449,8 @@ const FAKE_QUOTE_CHARACTERS = 220
 /** A question with this mark is answered slowly, so a test sees the progress of the search. */
 const FAKE_SLOW = '(pomalu)'
 const FAKE_READING_MS = 4000
+/** A question that starts with this word is answered from a listing of its other words. */
+const FAKE_LISTING = 'Vypiš'
 
 /** Amounts in crowns as documents write them, like "870 000 Kč". */
 const AMOUNT = /(\d{1,3}(?: \d{3})+|\d+) Kč/g
@@ -324,6 +466,8 @@ const SUM_SCRIPT = 'return parametry.castky.reduce((soucet, castka) => soucet + 
  * A question with "dlouhy rozhovor" reports a prompt past CHAT_HISTORY_TOKENS,
  * so the next question of the conversation is answered from a summary.
  * A question with "(pomalu)" reads every search a while, the first one too.
+ * A question that starts with "Vypiš" has every piece with its other words
+ * listed, and adds up the amounts of the items in the sandbox.
  */
 const fakeAnswerer: Answerer = async ({
   question: asked,
@@ -331,6 +475,7 @@ const fakeAnswerer: Answerer = async ({
   settings,
   found,
   search: find,
+  list,
   trace,
 }) => {
   const model = modelName('chat')
@@ -343,7 +488,7 @@ const fakeAnswerer: Answerer = async ({
     return found
   }
   let step = 0
-  const call = (text: string, searches: string[], calculations = 0) => {
+  const call = (text: string, searches: string[], calculations = 0, listings = 0) => {
     step += 1
     const cachedInputTokens = step === 1 ? 0 : FAKE_CACHED_TOKENS
     const inputTokens = question.includes('dlouhy rozhovor')
@@ -356,6 +501,7 @@ const fakeAnswerer: Answerer = async ({
       text,
       searches,
       calculations,
+      ...(listings === 0 ? {} : { listings }),
       durationMs: 1,
       ...spent(model, {
         inputTokens,
@@ -390,6 +536,30 @@ const fakeAnswerer: Answerer = async ({
     const widened = await search(wider)
     trace(widened)
     passages = widened.passages
+  }
+
+  if (question.startsWith(FAKE_LISTING)) {
+    const words = question.slice(FAKE_LISTING.length).trim()
+    call('', [], 0, 1)
+    const listing = await makeListing(
+      listingBudget(settings),
+      { task: question, words, category: null, fromYear: null, toYear: null },
+      list,
+    )
+    trace(listing)
+    if (listing.items.length === 0) {
+      const answer = 'Ve výpisu není žádná položka.'
+      call(answer, [])
+      return done(answer)
+    }
+    const amounts = listing.items.flatMap((item) => (item.amount === null ? [] : [item.amount]))
+    call('', [], 1)
+    const summed = await calculate(calculationBudget(settings), SUM_SCRIPT, { castky: amounts })
+    trace(summed.step)
+    const cited = [...new Set(listing.items.map((item) => item.number))]
+    const answer = `Položek ve výpisu: ${listing.items.length}. Celkem ${Number(summed.step.result).toLocaleString('cs-CZ').replaceAll(/\s/g, ' ')} Kč ${cited.map((number) => `[${number}]`).join('')}`
+    call(answer, [])
+    return done(answer)
   }
 
   if (question.includes('celkem')) {

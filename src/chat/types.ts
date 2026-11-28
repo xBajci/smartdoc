@@ -92,6 +92,41 @@ export interface ChatRerank {
   error: string | null
 }
 
+/** A piece the listing read. It has a number like a passage, so an answer can cite it. */
+export interface ChatListedPiece {
+  number: number
+  chunkId: number
+  documentId: string
+  documentTitle: string
+  page: number | null
+  /** The year of the document, when it is known. */
+  year: number | null
+}
+
+/** One thing the listing model found in a piece. */
+export interface ChatListedItem {
+  /** The number of the piece it stands in. */
+  number: number
+  /** The item in one short sentence, as the listing model wrote it. */
+  text: string
+  /** Its amount in crowns, when it has one. */
+  amount: number | null
+}
+
+/** One call of the listing model: the pieces it read at once and what it found in them. */
+export interface ChatListingCall {
+  model: string
+  pieces: number
+  items: number
+  /** Why the call gave nothing; its pieces are then missing from the listing. */
+  error: string | null
+  durationMs: number
+  inputTokens: number
+  cachedInputTokens?: number
+  outputTokens: number
+  costUsd: number | null
+}
+
 export type ChatTraceStep =
   | {
       kind: 'summary'
@@ -134,6 +169,8 @@ export type ChatTraceStep =
       refusedSearches?: string[]
       /** How many calculations the model asked for in this step; absent in traces older than them. */
       calculations?: number
+      /** How many listings the model asked for in this step; absent in traces older than them. */
+      listings?: number
       /** Time the model took, without the searches it asked for. */
       durationMs: number
       /** All of the input, the part read from the provider's cache included. */
@@ -171,6 +208,36 @@ export type ChatTraceStep =
       ran: boolean
       durationMs: number
     }
+  | {
+      /**
+       * Every piece the words found was read by a small model, which listed the
+       * items that belong to the task. For a question that asks for all of
+       * something: a search gives only the few best passages.
+       */
+      kind: 'listing'
+      /** What the chat model asked to be listed. */
+      task: string
+      /** The words the pieces were found by; a piece with any of them counts. */
+      words: string
+      /** Name of the category the listing was held to; `null` for every category. */
+      category: string | null
+      fromYear: number | null
+      toYear: number | null
+      /** Pieces the words found; more than `pieces` when the limit cut them. */
+      matched: number
+      /** The pieces that were read, in the order the model got their items. */
+      pieces: ChatListedPiece[]
+      items: ChatListedItem[]
+      calls: ChatListingCall[]
+      /** Why nothing was listed, as the chat model was told; `null` when the listing ran. */
+      error: string | null
+      /** False when the listing was refused: its limit was used up, or its category is not known. */
+      ran: boolean
+      durationMs: number
+    }
+
+/** What a citation needs of a passage or of a piece a listing read: its number and its place. */
+export type ChatCitable = Pick<ChatPassage, 'number' | 'documentId' | 'page'>
 
 /** A place in a document that an answer leans on. */
 export interface ChatSource {
@@ -218,10 +285,10 @@ export type ChatAnswer =
  * What the chat starts doing while it makes an answer, told to the visitor as
  * it happens: a search (`lastSearch` when no other may follow), the decision
  * model ranking what it found, the chat model reading the pieces of a search,
- * and once the model answered, the check of its citations and the sources
- * they point at.
+ * a listing going through every piece on a subject, and once the model
+ * answered, the check of its citations and the sources they point at.
  */
-export type ChatProgress = 'search' | 'lastSearch' | 'rank' | 'read' | 'check' | 'sources'
+export type ChatProgress = 'search' | 'lastSearch' | 'rank' | 'read' | 'list' | 'check' | 'sources'
 
 /** What the chat sends while a question is answered: its progress, and at last the answer. */
 export type ChatUpdate =

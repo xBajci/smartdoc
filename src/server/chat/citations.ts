@@ -1,4 +1,23 @@
-import type { ChatPassage, ChatSource } from '../../chat/types'
+import type { ChatCitable, ChatSource, ChatTraceStep } from '../../chat/types'
+
+/**
+ * What an answer may cite of one step: the passages of a search, and of a
+ * listing the pieces an item was found in. The model never saw the other
+ * pieces a listing read, so a mark with one of their numbers points at nothing.
+ */
+export function citablesOf(step: ChatTraceStep): ChatCitable[] {
+  if (step.kind === 'search') return step.passages
+  if (step.kind !== 'listing') return []
+  const listed = new Set(step.items.map((item) => item.number))
+  return step.pieces.filter((piece) => listed.has(piece.number))
+}
+
+/** Every number a step gave out, cited or not; the numbers of a conversation go on after them. */
+export function numbersOf(step: ChatTraceStep): number[] {
+  if (step.kind === 'search') return step.passages.map((passage) => passage.number)
+  if (step.kind === 'listing') return step.pieces.map((piece) => piece.number)
+  return []
+}
 
 /**
  * Turns the model's marks into the visitor's: the model cites pieces by the
@@ -8,7 +27,7 @@ import type { ChatPassage, ChatSource } from '../../chat/types'
  */
 export function resolveCitations(
   text: string,
-  passages: readonly ChatPassage[],
+  passages: readonly ChatCitable[],
 ): { text: string; sources: ChatSource[] } {
   const byNumber = new Map(passages.map((passage) => [passage.number, passage]))
   const sources: ChatSource[] = []

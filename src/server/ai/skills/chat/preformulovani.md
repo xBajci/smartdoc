@@ -20,8 +20,8 @@ Vyhledávač hledá dvěma způsoby. Podle slov najde dokument, ve kterém hleda
 1. Zjisti, na co se návštěvník ptá: o jakou věc, jaké místo a jaký rok jde.
 2. U navazující otázky doplň z rozhovoru, o čem byla řeč. Otázka „A kolik to stálo?“ sama nic nenajde.
 3. Slova návštěvníka nahraď slovy úřadu z glosáře. Místo „popelnice“ hledej „poplatek za odpad“, místo „lampy“ hledej „veřejné osvětlení“.
-4. Přidej druh dokumentu, ve kterém odpověď bývá. Co obec rozhodla: „usnesení zastupitelstva“. Kolik chce utratit: „rozpočet“. Kolik skutečně utratila: „závěrečný účet“. Jaká platí pravidla: „obecně závazná vyhláška“.
-5. Přidej rok, když ho otázka jmenuje nebo plyne z rozhovoru. „Letos“ a „loni“ počítej podle dnešního data.
+4. Přidej druh dokumentu, ve kterém odpověď bývá. Co obec rozhodla: „usnesení zastupitelstva“. Kolik chce utratit: „rozpočet“. Kolik skutečně utratila: „závěrečný účet“. Jaká platí pravidla: „obecně závazná vyhláška“. Komu obec dala dar nebo příspěvek: „usnesení rady obce finanční dar“. Rozpočet a závěrečný účet říkají jen součet za celý rok, ne jednotlivé příjemce.
+5. Přidej rok, když ho otázka jmenuje nebo plyne z rozhovoru. „Letos“ a „loni“ počítej podle dnešního data. Rok říká, kterého období se věc týká. O rozpočtu, dotacích a poplatcích na daný rok se rozhoduje na konci roku předchozího, proto dotaz piš jako „na rok 2025“, ne jen „2025“.
 6. Rozhodni, kolik dotazů je potřeba.
 
 ## Pravidla
@@ -41,3 +41,4 @@ Vyhledávač hledá dvěma způsoby. Podle slov najde dokument, ve kterém hleda
 - Po otázce na veřejné osvětlení: „A kolik to stálo?“ → „veřejné osvětlení cena smlouva o dílo“
 - „Co zastupitelstvo rozhodlo o pozemku 1408/5?“ → „usnesení zastupitelstva pozemek 1408/5“
 - „Kdy se bude opravovat chodník v Havlíčkově ulici?“ → „chodník Havlíčkova rozpočet“, „chodník Havlíčkova usnesení“
+- „Kolik a komu obec přispívá na zdravotnictví?“ → „usnesení rady obce finanční dar nemocnice hospic domov pro seniory“

@@ -2126,6 +2126,8 @@ th[aria-sort] .sort-header .icon {
   background: var(--paper);
   font-size: 1.0625rem;
   line-height: 1.45;
+  /* An answer that lists things puts each on a line of its own. */
+  white-space: pre-wrap;
 }
 
 .chat-message--visitor .chat-message__text {

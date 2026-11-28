@@ -153,6 +153,103 @@ function Calculation({
   )
 }
 
+/** A listing: what was asked, how much was read, and the items the chat model got. */
+function Listing({ step }: Readonly<{ step: Extract<ChatTraceStep, { kind: 'listing' }> }>) {
+  const pieceOf = new Map(step.pieces.map((piece) => [piece.number, piece]))
+  const failed = step.calls.filter((call) => call.error !== null)
+  const spentOn = step.calls.reduce(
+    (sum, call) => ({
+      inputTokens: sum.inputTokens + call.inputTokens,
+      cachedInputTokens: sum.cachedInputTokens + (call.cachedInputTokens ?? 0),
+      outputTokens: sum.outputTokens + call.outputTokens,
+    }),
+    { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 },
+  )
+  const priced = step.calls.flatMap((call) => (call.costUsd === null ? [] : [call.costUsd]))
+  const year = (value: number | null) =>
+    value === null ? cs.chatDebug.listingAnyYear : String(value)
+  return (
+    <li className="call trace-step trace-step--listing">
+      <h3>{fill(cs.chatDebug.listingStep, { task: step.task })}</h3>
+      <Facts
+        facts={[
+          step.calls[0]?.model ?? null,
+          fill(cs.chatDebug.listingWords, { words: step.words }),
+          step.category === null
+            ? null
+            : fill(cs.chatDebug.listingCategory, { category: step.category }),
+          step.fromYear === null && step.toYear === null
+            ? null
+            : fill(cs.chatDebug.listingYears, {
+                from: year(step.fromYear),
+                to: year(step.toYear),
+              }),
+          took(step.durationMs),
+          step.ran ? cs.chatDebug.listingCounted : cs.chatDebug.listingNotCounted,
+        ]}
+      />
+      {step.calls.length === 0 ? null : (
+        <Facts
+          facts={[
+            fill(cs.chatDebug.listingRead, {
+              pieces: step.pieces.length,
+              matched: step.matched,
+              documents: new Set(step.pieces.map((piece) => piece.documentId)).size,
+            }),
+            fill(cs.chatDebug.listingCalls, { calls: step.calls.length, failed: failed.length }),
+            tokens(spentOn),
+            cost(priced.length === 0 ? null : priced.reduce((sum, usd) => sum + usd, 0)),
+          ]}
+        />
+      )}
+      {step.error === null ? null : (
+        <p className="extracted-text call__error">
+          {step.ran ? cs.chatDebug.listingNothing : cs.chatDebug.listingRefused}: {step.error}
+        </p>
+      )}
+      {failed.map((call, index) => (
+        <p key={index} className="extracted-text call__error">
+          {fill(cs.chatDebug.listingCallFailed, { pieces: call.pieces })}: {call.error}
+        </p>
+      ))}
+      {step.error !== null ? null : (
+        <>
+          <h4>{fill(cs.chatDebug.listingItems, { count: step.items.length })}</h4>
+          {step.items.length === 0 ? (
+            <p className="field-hint">{cs.chatDebug.listingNoItems}</p>
+          ) : (
+            <ol className="trace-passages">
+              {step.items.map((item, index) => {
+                const piece = pieceOf.get(item.number)
+                return (
+                  <li key={index}>
+                    <strong>
+                      {fill(cs.chatDebug.listingItem, {
+                        number: item.number,
+                        title: piece?.documentTitle ?? '',
+                      })}
+                    </strong>
+                    {piece === undefined || piece.page === null ? null : (
+                      <span> {fill(cs.chatDebug.passagePage, { page: piece.page })}</span>
+                    )}
+                    {item.amount === null ? null : (
+                      <span>
+                        {' '}
+                        {fill(cs.chatDebug.listingAmount, { amount: count.format(item.amount) })}
+                      </span>
+                    )}
+                    <p className="extracted-text">{item.text}</p>
+                  </li>
+                )
+              })}
+            </ol>
+          )}
+        </>
+      )}
+    </li>
+  )
+}
+
 /** Tokens of a model call, with the part of the input that came from the cache. */
 function tokens(step: { inputTokens: number; cachedInputTokens?: number; outputTokens: number }) {
   return (step.cachedInputTokens ?? 0) === 0
@@ -235,6 +332,12 @@ function Step({ step }: Readonly<{ step: ChatTraceStep }>) {
             {cs.chatDebug.asksSearchRefused}: <strong>{query}</strong>
           </p>
         ))}
+        {(step.listings ?? 0) === 0 ? null : (
+          <p className="trace-step__asks">
+            <Icon name="list" size={15} />
+            {fill(cs.chatDebug.asksListing, { count: step.listings ?? 0 })}
+          </p>
+        )}
         {(step.calculations ?? 0) === 0 ? null : (
           <p className="trace-step__asks">
             <Icon name="calculator" size={15} />
@@ -252,6 +355,7 @@ function Step({ step }: Readonly<{ step: ChatTraceStep }>) {
   }
 
   if (step.kind === 'calculation') return <Calculation step={step} />
+  if (step.kind === 'listing') return <Listing step={step} />
 
   const { weights, rerank, baseline } = step
   const reranked = rerank !== undefined && rerank.error === null

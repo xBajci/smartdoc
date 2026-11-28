@@ -43,6 +43,8 @@ export function serverEnvironment(port: number): Record<string, string> {
     AI_REWRITE_MODEL: 'fake:rewrite',
     // Lists the questions it sums up.
     AI_SUMMARY_MODEL: 'fake:summary',
+    // Lists every sentence of a piece that names an amount in crowns.
+    AI_LISTING_MODEL: 'fake:listing',
     AI_EMBEDDING_MODEL: 'fake:embedding',
     // Weights from whether the query has a digit; scores from the words a piece shares with it.
     AI_DECISION_MODEL: 'fake:decision',
@@ -54,6 +56,6 @@ export function serverEnvironment(port: number): Record<string, string> {
     CHAT_DAILY_LIMIT: '50',
     CHAT_HOURLY_LIMIT: '40',
     AI_PRICES:
-      '{"fake:test":[1,2],"fake:description":[2,4],"fake:chat":[1,2],"fake:rewrite":[1,2],"fake:summary":[1,2],"fake:embedding":[1,0],"fake:decision":[1,0]}',
+      '{"fake:test":[1,2],"fake:description":[2,4],"fake:chat":[1,2],"fake:rewrite":[1,2],"fake:summary":[1,2],"fake:listing":[1,2],"fake:embedding":[1,0],"fake:decision":[1,0]}',
   }
 }

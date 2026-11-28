@@ -8,6 +8,7 @@ const CONTEXT: CallsContext = {
   summary: { use: 'chat-summary', text: '', skills: [{ key: 'chat/shrnuti', version: 0 }] },
   rewrite: { use: 'chat-rewrite', text: '', skills: [{ key: 'chat/glosar', version: 3 }] },
   answer: { use: 'chat-answer', text: '', skills: [{ key: 'chat/system', version: 1 }] },
+  listing: { use: 'chat-listing', text: '', skills: [{ key: 'chat/vypis', version: 2 }] },
   rerank: { use: 'chat-rerank', text: '', skills: [] },
 }
 
@@ -138,6 +139,64 @@ describe('the calls of a chat question, as the records of AI calls keep them', (
         'Celkem 1 Kč [1].',
       ],
     ])
+  })
+
+  it('are one for every batch of pieces a listing read, a failed one too', () => {
+    const listing: ChatTraceStep = {
+      kind: 'listing',
+      task: 'dary obce',
+      words: 'dar dary',
+      category: 'Zápisy',
+      fromYear: 2025,
+      toYear: 2025,
+      matched: 14,
+      pieces: [],
+      items: [],
+      calls: [
+        { model: 'fake:listing', pieces: 9, items: 4, error: null, durationMs: 40, ...used },
+        {
+          model: 'fake:listing',
+          pieces: 5,
+          items: 0,
+          error: 'Model neodpověděl.',
+          durationMs: 12,
+          inputTokens: 0,
+          outputTokens: 0,
+          costUsd: 0,
+        },
+      ],
+      error: null,
+      ran: true,
+      durationMs: 60,
+    }
+    const calls = callsOfSteps([listing], CONTEXT)
+    expect(
+      calls.map((call) => [call.operation, call.use, call.model, call.input, call.output]),
+    ).toEqual([
+      ['list', 'chat-listing', 'fake:listing', 'dary obce (úryvků: 9)', 'Položek: 4'],
+      ['list', 'chat-listing', 'fake:listing', 'dary obce (úryvků: 5)', 'Položek: 0'],
+    ])
+    expect(calls.map((call) => call.error)).toEqual([null, 'Model neodpověděl.'])
+    expect(calls[0]).toMatchObject({ durationMs: 40, costUsd: 0.0012 })
+    expect(calls[0]?.skills).toEqual([{ key: 'chat/vypis', version: 2 }])
+    // A model step that only asked for a listing says so.
+    const [asked] = callsOfSteps(
+      [
+        {
+          kind: 'model',
+          step: 1,
+          model: 'fake:chat',
+          text: '',
+          searches: [],
+          calculations: 0,
+          listings: 1,
+          durationMs: 1,
+          ...used,
+        },
+      ],
+      CONTEXT,
+    )
+    expect(asked?.output).toBe('Vypsat: 1×')
   })
 
   it('carry the skills of their place, and none where the call is told none', () => {

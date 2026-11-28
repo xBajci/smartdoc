@@ -1,5 +1,7 @@
 import type { ModelMessage } from 'ai'
-import type { ChatPassage, ChatTraceStep, ChatTurn } from '../../chat/types'
+import type { ChatCitable, ChatTraceStep, ChatTurn } from '../../chat/types'
+import { citablesOf, numbersOf } from './citations'
+import { listingForModel } from './listing'
 import { passagesForModel } from './retrieval'
 import { MAX_TURN_CHARACTERS } from './settings'
 
@@ -51,10 +53,10 @@ export interface ConversationHistory {
    * before it ended, and the provider serves that start from its cache.
    */
   messages: ModelMessage[]
-  /** For the rewrite model, which has no tools: each question, the passages it found and its answer, as text. */
+  /** For the rewrite model, which has no tools: each question, the passages and listings it found and its answer, as text. */
   forRewrite: ChatTurn[]
-  /** Passages the questions after the summary found; the new answer may cite them. */
-  passages: ChatPassage[]
+  /** Passages the questions after the summary found, and pieces their listings found an item in; the new answer may cite them. */
+  passages: ChatCitable[]
   /** The number of the next passage: the numbers run on through the whole conversation, so no two passages share one. */
   firstNumber: number
   /** Questions the history stands for, those in the summary included. */
@@ -78,6 +80,14 @@ export const SUMMARY_LEAD = 'Shrnutí dřívější části rozhovoru:'
 
 const passagesOf = (trace: EarlierTrace) =>
   trace.steps.flatMap((step) => (step.kind === 'search' ? step.passages : []))
+
+const citablesIn = (trace: EarlierTrace) => trace.steps.flatMap(citablesOf)
+
+/** The listings of a question as the chat model was told them; the rewrite model reads the same. */
+const listingsOf = (trace: EarlierTrace) =>
+  trace.steps.flatMap((step) =>
+    step.kind === 'listing' && step.ran ? [listingForModel(step)] : [],
+  )
 
 /** The newest summary that went well, and the trace whose question made it. */
 function newestSummary(traces: readonly EarlierTrace[]) {
@@ -105,7 +115,7 @@ export function conversationHistory(traces: readonly EarlierTrace[]): Conversati
   const since = newest === null ? traces : traces.slice(newest.index)
   const kept = since.filter(isAnswered)
   const lead = newest === null ? [] : [summaryTurn(newest.summary.text)]
-  const numbers = traces.flatMap((trace) => passagesOf(trace).map((passage) => passage.number))
+  const numbers = traces.flatMap((trace) => trace.steps.flatMap(numbersOf))
   const last = kept.at(-1)
   return {
     turns: [...lead, ...historyFromTraces(since)],
@@ -126,13 +136,16 @@ export function conversationHistory(traces: readonly EarlierTrace[]): Conversati
         const passages = passagesOf(trace)
         const found =
           passages.length === 0 ? '' : `Nalezené úryvky:\n${passagesForModel(passages)}\n\n`
+        const listed = listingsOf(trace)
+          .map((listing) => `${listing}\n\n`)
+          .join('')
         return [
           { role: 'visitor', text: trace.question },
-          { role: 'archive', text: `${found}Odpověď: ${trace.answer}` },
+          { role: 'archive', text: `${found}${listed}Odpověď: ${trace.answer}` },
         ]
       }),
     ],
-    passages: kept.flatMap(passagesOf),
+    passages: kept.flatMap(citablesIn),
     firstNumber: Math.max(0, ...numbers) + 1,
     questions: (newest?.summary.questions ?? 0) + kept.length,
     promptTokens: Math.max(

@@ -120,6 +120,33 @@ test.describe('Chat nad archivem', () => {
     await expect(answers(page)).not.toContainText('return')
   })
 
+  test('Otázka na všechny případy dostane odpověď z výpisu všech kousků k tématu', async ({
+    page,
+  }) => {
+    await ask(page, 'Vypiš osvětlení dotace')
+    await expect(answers(page)).toContainText('Položek ve výpisu: 2. Celkem 1 110 000 Kč')
+    await expect(chat(page).locator('.chat-reference')).toHaveText(['[1]', '[2]'])
+    const sources = chat(page).locator('.chat-sources li')
+    await expect(sources).toHaveCount(2)
+    // The two pieces the listing read: both pages of the minutes.
+    await expect(
+      sources.filter({ hasText: 'Zápis z 9. zasedání zastupitelstva · str. 2' }),
+    ).toHaveCount(1)
+    await expect(
+      sources.filter({ hasText: 'Zápis z 9. zasedání zastupitelstva · str. 3' }),
+    ).toHaveCount(1)
+  })
+
+  test('Výpis čte jen dokumenty, na které návštěvník omezil rozsah odpovědi', async ({ page }) => {
+    await page.goto('/?razeni=nove')
+    const row = page.locator('.doc-row').filter({ hasText: 'Kostel od polní cesty' })
+    await row.getByRole('button', { name: /Zeptat se na dokument/ }).click()
+    await expect(chat(page)).toContainText('Chat prohledá jen vybrané dokumenty (1)')
+    await ask(page, 'Vypiš osvětlení dotace')
+    await expect(answers(page).last()).toContainText('Ve výpisu není žádná položka.')
+    await expect(chat(page).locator('.chat-sources li')).toHaveCount(0)
+  })
+
   test('Zdroj otevře dokument na uvedené straně a chat zůstane', async ({ page }) => {
     await ask(page, 'Kdo vymění veřejné osvětlení?')
     await chat(page)

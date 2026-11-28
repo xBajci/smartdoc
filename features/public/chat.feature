@@ -2,8 +2,11 @@ Feature: Chat nad archivem
   Vedle knihovny je panel chatu. Návštěvník se zeptá a odpověď vychází jen z dokumentů archivu.
   Aplikace k otázce najde úryvky dokumentů (slova a význam) a model z nich odpoví se zdroji.
   Když odpověď potřebuje výpočet, model napíše skript a spustí ho v izolovaném prostředí bez sítě a souborů.
+  Když otázka chce všechny případy, model si nechá udělat výpis: malý model přečte všechny kousky
+  se zadanými slovy a vrátí položky. Hledání samo dává jen pár nejlepších úryvků.
   V testech odpovídá náhradní model: cituje nejlepší nalezený úryvek. Na otázku se slovem "celkem"
-  sečte částky v korunách z nalezených úryvků.
+  sečte částky v korunách z nalezených úryvků. Na otázku, která začíná slovem "Vypiš", si nechá
+  udělat výpis ze zbylých slov otázky a sečte částky jeho položek.
 
   Scenario: Panel chatu je vedle seznamu dokumentů
     Given návštěvník je na hlavní stránce
@@ -24,6 +27,18 @@ Feature: Chat nad archivem
     Then odpověď obsahuje "Celkem 1 110 000 Kč" a odkazy [1] a [2]
     And pod odpovědí jsou zdroje "Zápis z 9. zasedání zastupitelstva" se stranou 2 i se stranou 3
     And odpověď neukazuje skript ani parametry výpočtu
+
+  Scenario: Otázka na všechny případy dostane odpověď z výpisu všech kousků k tématu
+    Given strana 2 zápisu uvádí osvětlení za 870 000 Kč a strana 3 dotace spolkům 240 000 Kč
+    When návštěvník se zeptá "Vypiš osvětlení dotace"
+    Then odpověď obsahuje "Položek ve výpisu: 2. Celkem 1 110 000 Kč" a odkazy [1] a [2]
+    And pod odpovědí jsou zdroje "Zápis z 9. zasedání zastupitelstva" se stranou 2 i se stranou 3
+
+  Scenario: Výpis čte jen dokumenty, na které návštěvník omezil rozsah odpovědi
+    Given návštěvník vybral pro otázku jen dokument "Kostel od polní cesty"
+    When se zeptá "Vypiš osvětlení dotace"
+    Then odpověď je "Ve výpisu není žádná položka."
+    And pod odpovědí nejsou žádné zdroje
 
   Scenario: Zdroj otevře dokument na uvedené straně a chat zůstane
     Given návštěvník dostal odpověď se zdrojem "Zápis z 9. zasedání zastupitelstva"

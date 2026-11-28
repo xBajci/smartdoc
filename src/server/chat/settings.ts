@@ -30,6 +30,15 @@ export function chatSettings() {
     /** CHAT_MAX_ERRORED_RUNS: scripts that ended in an error; they do not count as calculations, but this many end the calculating. */
     maxErroredRuns: setting('CHAT_MAX_ERRORED_RUNS', 3),
     /**
+     * CHAT_MAX_LISTINGS: listings the model may have for one question; each reads many pieces
+     * with a small model. Six, so a question over several years can have a listing for each year.
+     */
+    maxListings: setting('CHAT_MAX_LISTINGS', 6),
+    /** CHAT_LISTING_PIECES: the most pieces one listing reads; when the words find more, the best by words are read. */
+    listingPieces: setting('CHAT_LISTING_PIECES', 200),
+    /** CHAT_LISTING_BATCH_CHARACTERS: characters of pieces one call of the listing model reads; pieces of a document stay together. */
+    listingBatchCharacters: setting('CHAT_LISTING_BATCH_CHARACTERS', 12_000),
+    /**
      * CHAT_HISTORY_TOKENS: how far the prompt of a question may grow with the
      * conversation. Past it, a small model sums up the earlier questions and
      * the summary stands for them; until then the history only grows, so the
