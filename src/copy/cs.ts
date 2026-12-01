@@ -173,6 +173,11 @@ export const cs = {
       thanks: 'Děkujeme za hodnocení.',
       failed: 'Hodnocení se nepodařilo uložit.',
     },
+    copy: {
+      label: 'Kopírovat odpověď',
+      done: 'Zkopírováno',
+      failed: 'Kopírování se nepodařilo.',
+    },
   },
 
   status: {

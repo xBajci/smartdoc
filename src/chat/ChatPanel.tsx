@@ -84,6 +84,61 @@ function ProgressStep({ text }: Readonly<{ text: string }>) {
   )
 }
 
+/** How long the button says the answer was copied, or that it could not be. */
+const COPIED_FOR_MS = 2000
+
+/**
+ * Copies the text of one answer with one click, the marks like [1] included.
+ * The button itself says how it went, and then goes back to what it was.
+ */
+function CopyAnswer({ text }: Readonly<{ text: string }>) {
+  const [outcome, setOutcome] = useState<'done' | 'failed' | null>(null)
+  const back = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(back.current), [])
+
+  function copy() {
+    const show = (result: 'done' | 'failed') => {
+      setOutcome(result)
+      clearTimeout(back.current)
+      back.current = setTimeout(() => setOutcome(null), COPIED_FOR_MS)
+    }
+    // A page that is not served over HTTPS has no clipboard to write to.
+    const written: Promise<void> =
+      navigator.clipboard === undefined
+        ? Promise.reject(new Error('No clipboard.'))
+        : navigator.clipboard.writeText(text)
+    written.then(
+      () => show('done'),
+      () => show('failed'),
+    )
+  }
+
+  const label = outcome === null ? cs.chat.copy.label : cs.chat.copy[outcome]
+  return (
+    <>
+      <button
+        type="button"
+        className={outcome === null ? 'chat-copy' : `chat-copy chat-copy--${outcome}`}
+        aria-label={cs.chat.copy.label}
+        title={label}
+        onClick={copy}
+      >
+        <Icon
+          name={outcome === 'done' ? 'check' : outcome === 'failed' ? 'alert' : 'copy'}
+          size={16}
+        />
+      </button>
+      {/* For a copied answer the eye has the icon and a screen reader hears it; a failure says so in words. */}
+      <span
+        role="status"
+        className={outcome === 'failed' ? 'chat-copy__failed' : 'visually-hidden'}
+      >
+        {outcome === null ? null : cs.chat.copy[outcome]}
+      </span>
+    </>
+  )
+}
+
 /**
  * The chat over the archive. The server keeps the conversation under a conversation
  * id; the panel only holds the id in memory and sends it with the next
@@ -382,36 +437,39 @@ export function ChatPanel({
                 ) : (
                   <p className="chat-message__text">{withReferences(message.text)}</p>
                 )}
-                {/* Right under the answer, and quiet on purpose: two small buttons nobody has to press. */}
+                {/* Right under the answer, and quiet on purpose: small buttons nobody has to press. */}
                 {message.traceId === undefined ? null : (
-                  <div className="chat-feedback" role="group" aria-label={cs.chat.feedback.label}>
-                    {([true, false] as const).map((helpful) => {
-                      const traceId = message.traceId
-                      const label = helpful ? cs.chat.feedback.yes : cs.chat.feedback.no
-                      return traceId === undefined ? null : (
-                        <button
-                          key={String(helpful)}
-                          type="button"
-                          className="chat-feedback__answer"
-                          aria-label={label}
-                          title={label}
-                          aria-pressed={message.helpful === helpful}
-                          disabled={message.rating === 'storing'}
-                          onClick={() => {
-                            if (message.helpful !== helpful) rate(traceId, helpful)
-                          }}
-                        >
-                          <Icon name={helpful ? 'thumbUp' : 'thumbDown'} size={16} />
-                        </button>
-                      )
-                    })}
-                    <span role="status">
-                      {message.rating === 'thanked'
-                        ? cs.chat.feedback.thanks
-                        : message.rating === 'failed'
-                          ? cs.chat.feedback.failed
-                          : null}
-                    </span>
+                  <div className="chat-actions">
+                    <CopyAnswer text={message.text} />
+                    <div className="chat-feedback" role="group" aria-label={cs.chat.feedback.label}>
+                      {([true, false] as const).map((helpful) => {
+                        const traceId = message.traceId
+                        const label = helpful ? cs.chat.feedback.yes : cs.chat.feedback.no
+                        return traceId === undefined ? null : (
+                          <button
+                            key={String(helpful)}
+                            type="button"
+                            className="chat-feedback__answer"
+                            aria-label={label}
+                            title={label}
+                            aria-pressed={message.helpful === helpful}
+                            disabled={message.rating === 'storing'}
+                            onClick={() => {
+                              if (message.helpful !== helpful) rate(traceId, helpful)
+                            }}
+                          >
+                            <Icon name={helpful ? 'thumbUp' : 'thumbDown'} size={16} />
+                          </button>
+                        )
+                      })}
+                      <span role="status">
+                        {message.rating === 'thanked'
+                          ? cs.chat.feedback.thanks
+                          : message.rating === 'failed'
+                            ? cs.chat.feedback.failed
+                            : null}
+                      </span>
+                    </div>
                   </div>
                 )}
               </div>
