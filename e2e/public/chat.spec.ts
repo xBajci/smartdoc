@@ -32,6 +32,10 @@ test.describe('Chat nad archivem', () => {
   const rate = (page: Page, name: 'Odpověď pomohla' | 'Odpověď nepomohla', answer = 0) =>
     feedback(page, answer).getByRole('button', { name, exact: true })
 
+  /** The button under an answer that copies its text. */
+  const copyAnswer = (page: Page, answer = 0) =>
+    answers(page).nth(answer).getByRole('button', { name: 'Kopírovat odpověď', exact: true })
+
   test('Panel chatu je vedle seznamu dokumentů', async ({ page }) => {
     await expect(chat(page).getByRole('textbox', { name: 'Otázka pro archiv' })).toBeVisible()
     // The scope shows only when the visitor chose documents to ask about.
@@ -196,6 +200,61 @@ test.describe('Chat nad archivem', () => {
     await ask(page, 'Kolik?')
     await expect(answers(page)).toHaveCount(1)
     await expect(answers(page)).not.toContainText('870 000 Kč')
+  })
+
+  test('Tlačítko "Kopírovat odpověď" je pod každou odpovědí, pod hlášením chyby není', async ({
+    page,
+  }) => {
+    await ask(page, 'selhani')
+    await expect(answers(page)).toContainText('Odpověď se nepodařilo získat.')
+    await expect(chat(page).getByRole('button', { name: 'Kopírovat odpověď' })).toHaveCount(0)
+
+    await ask(page, 'Kdo vymění veřejné osvětlení?')
+    await ask(page, 'Kolik?')
+    // The message of the failure is the first of the three; it stays without the button.
+    await expect(chat(page).getByRole('button', { name: 'Kopírovat odpověď' })).toHaveCount(2)
+    for (const answer of [1, 2]) {
+      await expect(copyAnswer(page, answer)).toBeVisible()
+      // In one row with the rating, to the left of it.
+      const copy = await copyAnswer(page, answer).boundingBox()
+      const helped = await rate(page, 'Odpověď pomohla', answer).boundingBox()
+      expect(copy?.y).toBe(helped?.y)
+      expect(copy?.x).toBeLessThan(helped?.x ?? 0)
+    }
+  })
+
+  test('Návštěvník zkopíruje odpověď jedním kliknutím', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await ask(page, 'Kdo vymění veřejné osvětlení?')
+    // The test model answers "Kolik?" with the words of the first answer; a sum has its own.
+    await ask(page, 'Kolik obec dá celkem za osvětlení a dotace spolkům?')
+    const texts = await answers(page).locator('.chat-message__text').allTextContents()
+    expect(texts).toHaveLength(2)
+    expect(texts[0]).toContain('Práce provede firma Elektro Haná za 870 000 Kč')
+    expect(texts[0]).toContain('[1]')
+    expect(texts[1]).toContain('Celkem 1 110 000 Kč')
+    expect(texts[1]).not.toContain('Elektro Haná')
+
+    await copyAnswer(page, 0).click()
+    await expect(answers(page).nth(0).getByRole('status')).toHaveText(['Zkopírováno', ''])
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(texts[0])
+
+    await copyAnswer(page, 1).click()
+    await expect(answers(page).nth(1).getByRole('status')).toHaveText(['Zkopírováno', ''])
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(texts[1])
+  })
+
+  test('Když prohlížeč kopírování nedovolí, chat to řekne', async ({ page }) => {
+    await ask(page, 'Kdo vymění veřejné osvětlení?')
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: () => Promise.reject(new Error('Denied.')) },
+      })
+    })
+    await copyAnswer(page).click()
+    await expect(answers(page).getByRole('status')).toHaveText(['Kopírování se nepodařilo.', ''])
+    await expect(answers(page).getByText('Kopírování se nepodařilo.')).toBeVisible()
   })
 
   test('Hodnocení je pod každou odpovědí, pod hlášením chyby není', async ({ page }) => {

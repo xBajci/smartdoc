@@ -4199,9 +4199,10 @@ a.icon-button {
   margin: 0 30px 22px;
 }
 
-/* Right under an answer, in the column of its text: whether it helped. It is
-   quiet: two small buttons that nobody has to press. */
-.chat-feedback {
+/* Right under an answer, in the column of its text: a button that copies it
+   and two that say whether it helped. They are quiet: small buttons that
+   nobody has to press. */
+.chat-actions {
   grid-column: 2;
   display: flex;
   align-items: center;
@@ -4211,10 +4212,17 @@ a.icon-button {
   font-size: 0.8125rem;
 }
 
+.chat-feedback {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .chat-feedback [role='status'] {
   margin-left: 6px;
 }
 
+.chat-copy,
 .chat-feedback__answer {
   display: grid;
   place-items: center;
@@ -4228,10 +4236,21 @@ a.icon-button {
   cursor: pointer;
 }
 
+.chat-copy:hover,
+.chat-copy--done,
 .chat-feedback__answer:hover:not(:disabled),
 .chat-feedback__answer[aria-pressed='true'] {
   background: var(--accent-soft);
   color: var(--accent-strong);
+}
+
+.chat-copy--failed,
+.chat-copy__failed {
+  color: var(--danger, #a3352b);
+}
+
+.chat-copy__failed {
+  margin: 0 8px 0 4px;
 }
 
 .chat-feedback__answer:disabled {

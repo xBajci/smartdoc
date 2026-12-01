@@ -12,6 +12,7 @@ import {
   CircleUserRound,
   Clock,
   CloudUpload,
+  Copy,
   Download,
   ExternalLink,
   Eye,
@@ -106,6 +107,7 @@ const ICONS = {
   grip: GripVertical,
   thumbUp: ThumbsUp,
   thumbDown: ThumbsDown,
+  copy: Copy,
 } satisfies Record<string, LucideIcon>
 
 export type IconName = keyof typeof ICONS

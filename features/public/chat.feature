@@ -77,6 +77,26 @@ Feature: Chat nad archivem
     When se zeptá "Kolik?"
     Then odpověď na předchozí rozhovor nenavazuje
 
+  Scenario: Tlačítko "Kopírovat odpověď" je pod každou odpovědí, pod hlášením chyby není
+    When odpověď na otázku selže
+    Then pod hlášením chyby není tlačítko "Kopírovat odpověď"
+    When návštěvník se zeptá "Kdo vymění veřejné osvětlení?" a potom "Kolik?"
+    Then pod každou z obou odpovědí je tlačítko "Kopírovat odpověď" vedle hodnocení
+
+  Scenario: Návštěvník zkopíruje odpověď jedním kliknutím
+    Given návštěvník se zeptal "Kdo vymění veřejné osvětlení?" a potom "Kolik obec dá celkem za osvětlení a dotace spolkům?"
+    When pod první odpovědí zvolí "Kopírovat odpověď"
+    Then ve schránce je celý text první odpovědi i se značkou "[1]"
+    And chat ohlásí "Zkopírováno"
+    When pod druhou odpovědí zvolí "Kopírovat odpověď"
+    Then ve schránce je text druhé odpovědi s "Celkem 1 110 000 Kč", ne text první
+
+  Scenario: Když prohlížeč kopírování nedovolí, chat to řekne
+    Given návštěvník se zeptal "Kdo vymění veřejné osvětlení?"
+    And prohlížeč zápis do schránky odmítne
+    When pod odpovědí zvolí "Kopírovat odpověď"
+    Then vedle tlačítka vidí "Kopírování se nepodařilo."
+
   Scenario: Hodnocení je pod každou odpovědí, pod hlášením chyby není
     When odpověď na otázku selže
     Then pod hlášením chyby není žádné hodnocení
