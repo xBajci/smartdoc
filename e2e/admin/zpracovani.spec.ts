@@ -263,6 +263,36 @@ test.describe('Zpracování obsahu dokumentu', () => {
     await expect(page.locator('.doc-group').filter({ hasText: 'březen 2019' })).toBeVisible()
   })
 
+  test('Nový dokument bez data dostane den přidání', async ({ page }) => {
+    // The test model finds no date in this file, and its name carries no year.
+    await upload(page, demoFile('smlouva-najem-salu.pdf', 'smlouva-bez-data.pdf'))
+    await adminRow(page, 'smlouva-bez-data.pdf').click()
+    const run = page
+      .getByRole('complementary', { name: 'Ladění zpracování' })
+      .locator('.debug-run')
+      .first()
+    await expect(
+      run.locator('.debug-steps > li').filter({ hasText: 'Datum vydání' }),
+    ).toContainText('Dokument dostal den přidání')
+
+    // Today as the calendar in Czechia has it, the way the library writes a day and a month.
+    const today = new Date()
+    const prague = { timeZone: 'Europe/Prague' } as const
+    const day = new Intl.DateTimeFormat('cs-CZ', { dateStyle: 'medium', ...prague }).format(today)
+    const month = new Intl.DateTimeFormat('cs-CZ', {
+      month: 'long',
+      year: 'numeric',
+      ...prague,
+    }).format(today)
+
+    await page.getByRole('link', { name: 'Dokumenty', exact: true }).click()
+    await expect(page.getByLabel('Řazení')).toHaveValue('vydane')
+    const first = page.locator('.doc-row').first()
+    await expect(first).toContainText('smlouva-bez-data')
+    await expect(first).toContainText(day)
+    await expect(page.locator('.doc-group').first()).toContainText(month)
+  })
+
   test('Panel ladění ukáže postup zpracování dokumentu', async ({ page }) => {
     await upload(page, demoFile('zapis-zastupitelstvo-1998-sken.pdf', 'zapis-sken.pdf'))
     const debug = page.getByRole('complementary', { name: 'Ladění zpracování' })

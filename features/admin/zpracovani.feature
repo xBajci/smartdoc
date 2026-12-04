@@ -69,6 +69,11 @@ Feature: Zpracování obsahu dokumentu
     When správce v úpravě dokumentu změní "Datum dokumentu" na 2. 3. 2019
     Then knihovna u dokumentu ukazuje "2. 3. 2019" a řadí ho pod nadpis "březen 2019"
 
+  Scenario: Nový dokument bez data dostane den přidání
+    Given správce nahrál dokument, ve kterém žádné datum není
+    Then knihovna ho v řazení "Nejnovější" ukazuje jako první, s dnešním dnem a pod nadpisem tohoto měsíce
+    And panel ladění říká, že dokument dostal den přidání
+
   Scenario: Panel ladění ukáže postup zpracování dokumentu
     Given správce nahrál naskenované PDF "zapis-sken.pdf"
     When v přehledu klikne na řádek dokumentu

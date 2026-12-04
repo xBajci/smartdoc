@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { eq } from 'drizzle-orm'
+import { documentDate } from '../../archive/format'
 import { calendarDay } from '../../archive/query'
+import { cs, fill } from '../../copy/cs'
 import { closeDatabase, getDatabase } from '../../db/client'
 import { categories, documents, processingRuns } from '../../db/schema'
 import type { ProcessingStep } from '../../processing/types'
@@ -10,6 +12,7 @@ import { storeCalls } from '../ai/calls'
 import type { PageText } from '../chat/chunks'
 import { getEmbedder } from '../chat/embedder'
 import { prepareChunks, writeChunks } from '../chat/index-service'
+import { dayOfAdding } from '../document-changes'
 import { getStorage, originalKey } from '../storage'
 import { makeThumbnail } from '../thumbnail'
 import type { PreparedDocument, ReadDocument } from './work'
@@ -132,12 +135,23 @@ for (const id of ids) {
   const category = available.find((candidate) => candidate.id === read.category)
   if (category === undefined) throw new Error('The category was checked above.')
   const title = read.title.trim()
-  const issuedOn = calendarDay(read.issuedOn ?? null)
+  const addedAt = new Date()
+  const readDay = calendarDay(read.issuedOn ?? null)
+  // A document whose content gives no date gets the day it is added (see `dayOfAdding`).
+  const added = readDay === null && read.issuedYear === null ? dayOfAdding(addedAt) : null
+  const issuedOn = readDay ?? added?.issuedOn ?? null
+  const issuedYear = issuedOn === null ? read.issuedYear : Number(issuedOn.slice(0, 4))
 
   note(
     'Hromadný import',
     `Dokument nečetly modely z nastavení aplikace. Přečetl ho ${reader} a hodnoty zapsal příkaz import:load.\nZdroj: ${prepared.relative}`,
   )
+  if (added !== null) {
+    note(
+      cs.trace.date,
+      fill(cs.trace.dateFromAdding, { day: documentDate(added)?.label ?? added.issuedOn }),
+    )
+  }
   if (prepared.format === 'pdf') {
     const amount = (kind: string) => prepared.pages.filter((page) => page.kind === kind).length
     note(
@@ -194,9 +208,10 @@ for (const id of ids) {
         thumbnailKey,
         categoryId: category.id,
         categorySource: 'auto',
-        issuedYear: issuedOn === null ? read.issuedYear : Number(issuedOn.slice(0, 4)),
+        addedAt,
+        issuedYear,
         issuedOn,
-        issuedYearSource: read.issuedYear === null ? null : 'auto',
+        issuedYearSource: issuedYear === null ? null : 'auto',
         extractedText: text,
         shortDescription: read.shortDescription.trim(),
         status: 'ready',
@@ -217,7 +232,7 @@ for (const id of ids) {
       saved('documents.title', title)
       saved('documents.title_source', 'auto')
       saved('documents.short_description', read.shortDescription.trim())
-      saved('documents.issued_year', read.issuedYear)
+      saved('documents.issued_year', issuedYear)
       saved('documents.issued_on', issuedOn)
       saved('documents.category_id', `${category.id} (${category.name})`)
       saved('documents.category_source', 'auto')

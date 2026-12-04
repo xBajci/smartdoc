@@ -339,6 +339,7 @@ export async function processDocument(id: string, world: ProcessingWorld = ARCHI
 
     for (const { target, value } of changes.saved) trace.saved(target, value)
     trace.saved('document_chunks', fill(cs.trace.rows, { count: chunks.rows.length }))
+    if (changes.dateNote !== null) trace.note(cs.trace.date, changes.dateNote)
     if (changes.kept.length > 0) trace.note(cs.trace.kept, changes.kept.join('\n'))
   } catch (error) {
     if (!(error instanceof ProcessingError)) console.error(`Processing of ${id} failed:`, error)

@@ -7,12 +7,13 @@ import {
   byAdministrator,
   byProcessing,
   categoryChoice,
+  dayOfAdding,
   titleAfter,
   type Current,
   type Found,
 } from './document-changes'
 
-/** A document as an upload leaves it: named after its file, in the fallback category, with no date. */
+/** A document as an upload leaves it: named after its file, in the fallback category, with no date, not read yet. */
 const uploaded: Current = {
   title: 'zapis-2021',
   titleSource: 'filename',
@@ -21,6 +22,8 @@ const uploaded: Current = {
   issuedYear: null,
   issuedOn: null,
   issuedYearSource: null,
+  addedAt: new Date('2026-12-04T12:22:00Z'),
+  hasText: null,
 }
 
 const summary = (found: Partial<Summary> = {}): Summary => ({
@@ -146,6 +149,7 @@ describe('what a processing run writes', () => {
 
   it('never replaces a name, a date or a category the administrator typed', () => {
     const edited: Current = {
+      ...uploaded,
       title: 'Název od správce',
       titleSource: 'manual',
       categoryId: 'smlouvy',
@@ -167,25 +171,72 @@ describe('what a processing run writes', () => {
     expect(categoryChoice(edited, 'Text zápisu.')).toBe('kept')
   })
 
-  it('keeps the name and the date when the content gives none', () => {
+  it('keeps the name when the content gives none', () => {
     const { values, kept } = byProcessing(uploaded, found({ title: '  ' }), undefined, 2026)
     expect(values).not.toHaveProperty('title')
-    expect(values).not.toHaveProperty('issuedYear')
     expect(values).not.toHaveProperty('categoryId')
-    expect(kept).toEqual([cs.trace.titleEmpty, cs.trace.yearUnknown])
+    expect(kept).toEqual([cs.trace.titleEmpty])
     expect(titleAfter(uploaded, summary({ title: '' }))).toBe('zapis-2021')
   })
 
+  it('dates a new document by the day it was added when the content gives no date', () => {
+    const { values, kept, dateNote } = byProcessing(uploaded, found(), minutes, 2026)
+    expect(values).toMatchObject({
+      issuedYear: 2026,
+      issuedOn: '2026-12-04',
+      issuedYearSource: 'auto',
+    })
+    expect(kept).toEqual([])
+    expect(dateNote).toContain('4. 12. 2026')
+    // A date from the content needs no such note.
+    expect(byProcessing(uploaded, found({ issuedYear: 2021 }), minutes, 2026).dateNote).toBeNull()
+  })
+
+  it('takes the day of adding from the calendar in Czechia', () => {
+    // 22:48 in Prague is still the third; an hour later in winter is the next day.
+    expect(dayOfAdding(new Date('2026-12-03T21:48:00Z'))).toEqual({
+      issuedYear: 2026,
+      issuedOn: '2026-12-03',
+    })
+    expect(dayOfAdding(new Date('2026-12-31T23:30:00Z'))).toEqual({
+      issuedYear: 2027,
+      issuedOn: '2027-01-01',
+    })
+  })
+
+  it('leaves an older document without a date as it is when it is read again', () => {
+    const read: Current = { ...uploaded, hasText: true }
+    const { values, kept, dateNote } = byProcessing(read, found(), minutes, 2026)
+    expect(values).not.toHaveProperty('issuedYear')
+    expect(values).not.toHaveProperty('issuedOn')
+    expect(kept).toEqual([cs.trace.yearUnknown])
+    expect(dateNote).toBeNull()
+  })
+
+  it('does not replace a year from the file name by the day of adding', () => {
+    const guessed: Current = { ...uploaded, issuedYear: 2021, issuedYearSource: 'auto' }
+    const { values, kept } = byProcessing(guessed, found(), minutes, 2026)
+    expect(values).not.toHaveProperty('issuedYear')
+    expect(values).not.toHaveProperty('issuedOn')
+    expect(kept).toEqual([cs.trace.yearUnknown])
+  })
+
   it('drops a date outside the years a document may carry', () => {
+    // Read before, so the day of adding does not stand in for the dropped date.
+    const read: Current = { ...uploaded, hasText: true }
     expect(
-      byProcessing(uploaded, found({ issuedOn: '2031-01-01' }), undefined, 2026).values,
+      byProcessing(read, found({ issuedOn: '2031-01-01' }), undefined, 2026).values,
     ).not.toHaveProperty('issuedOn')
     expect(
       byProcessing(uploaded, found({ issuedYear: 2027 }), undefined, 2026).values,
     ).toMatchObject({ issuedYear: 2027, issuedOn: null })
     expect(
-      byProcessing(uploaded, found({ issuedYear: 999 }), undefined, 2026).values,
+      byProcessing(read, found({ issuedYear: 999 }), undefined, 2026).values,
     ).not.toHaveProperty('issuedYear')
+    // A new document with such a date counts as one without a date.
+    expect(
+      byProcessing(uploaded, found({ issuedOn: '2031-01-01' }), undefined, 2026).values,
+    ).toMatchObject({ issuedYear: 2026, issuedOn: '2026-12-04' })
   })
 
   it('writes a document without text as one, and asks for no category', () => {
@@ -196,6 +247,9 @@ describe('what a processing run writes', () => {
       shortDescription: '',
       hasText: false,
       pageCount: 1,
+      issuedYear: 2026,
+      issuedOn: '2026-12-04',
+      issuedYearSource: 'auto',
     })
     expect(categoryChoice(uploaded, '')).toBe('no-text')
     expect(categoryChoice(uploaded, 'Text.')).toBe('ask')
@@ -211,6 +265,9 @@ describe('what a processing run writes', () => {
       'documents.page_count',
       'documents.title',
       'documents.title_source',
+      'documents.issued_year',
+      'documents.issued_on',
+      'documents.issued_year_source',
       'documents.category_id',
       'documents.category_source',
     ])

@@ -56,10 +56,12 @@ _Avoid_: vlastní popis
 
 **Datum vydání** (issued on) a **rok vydání** (issued year):
 Den nebo rok, kterým je dokument sám datovaný.
+Když nový dokument žádné datum nenese, zpracování mu zapíše den, kdy byl přidán.
 _Avoid_: datum dokumentu, rok
 
 **Přidáno** (added at):
 Okamžik, kdy dokument vznikl v archivu. Není to datum vydání.
+Nový dokument bez data ale den přidání dostane jako datum vydání.
 
 **Kategorie** (category):
 Skupina dokumentů stejného druhu. Dokument má vždy právě jednu.
