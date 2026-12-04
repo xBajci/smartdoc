@@ -30,6 +30,7 @@ export interface PreparedPage {
 export interface ReadDocument {
   title: string
   shortDescription: string
+  /** `null` when the content gives no date: `import:load` then dates the document by the day it adds it. */
   issuedYear: number | null
   /** The day the document is dated, `YYYY-MM-DD`, when the content gives the whole date. */
   issuedOn?: string | null

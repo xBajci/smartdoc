@@ -326,6 +326,8 @@ export const cs = {
     yearKept: 'Rok zadal správce, zpracování ho nemění.',
     yearUnknown: 'Rok vydání model v obsahu nenašel.',
     dayUnknown: 'Celé datum dokumentu model v obsahu nenašel.',
+    date: 'Datum vydání',
+    dateFromAdding: 'V obsahu žádné datum není. Dokument dostal den přidání: {day}.',
     kept: 'Co zůstalo beze změny',
     failed: 'Zpracování skončilo chybou',
     characters: '{count} znaků',

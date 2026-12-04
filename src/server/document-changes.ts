@@ -1,7 +1,8 @@
 import { getTableColumns } from 'drizzle-orm'
+import { documentDate } from '../archive/format'
 import { calendarDay } from '../archive/query'
 import type { DocumentChanges } from '../archive/types'
-import { cs } from '../copy/cs'
+import { cs, fill } from '../copy/cs'
 import { documents, type CategoryRow, type DocumentRow } from '../db/schema'
 import type { Summary } from './ai/reader'
 
@@ -26,6 +27,8 @@ export type Current = Pick<
   | 'issuedYear'
   | 'issuedOn'
   | 'issuedYearSource'
+  | 'addedAt'
+  | 'hasText'
 >
 
 /**
@@ -109,6 +112,26 @@ function validYear(year: number | null, thisYear: number): number | null {
   return year !== null && year >= 1000 && year <= thisYear + 1 ? year : null
 }
 
+const czechCalendar = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Prague',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
+/**
+ * The date of a new document whose content gives none: the day it was added,
+ * as the calendar in Czechia had it. Without it the document would sit at the
+ * end of a list ordered by date, where nobody looks for what is new. It counts
+ * as found by processing (`auto`), so the administrator can still correct it.
+ */
+export function dayOfAdding(addedAt: Date): { issuedYear: number; issuedOn: string } {
+  const part = (type: string) =>
+    czechCalendar.formatToParts(addedAt).find((found) => found.type === type)?.value ?? ''
+  const issuedOn = `${part('year')}-${part('month')}-${part('day')}`
+  return { issuedYear: Number(part('year')), issuedOn }
+}
+
 export interface RunChanges {
   /** What the run writes to `documents`. */
   values: Values
@@ -116,6 +139,8 @@ export interface RunChanges {
   saved: { target: string; value: string | number | boolean | null }[]
   /** What the run left as it was, and why, for the record of the run. */
   kept: string[]
+  /** Said in the record when the document got the day it was added as its date. */
+  dateNote: string | null
 }
 
 /**
@@ -141,6 +166,15 @@ export function byProcessing(
       ? validYear(summary?.issuedYear ?? null, thisYear)
       : Number(issuedOn.slice(0, 4))
   const dated = current.issuedYearSource !== 'manual' && year !== null
+  // Only a document that was never read and has no date at all gets the day it was added:
+  // a later run must not date an older document, nor replace a year from the file name.
+  const added =
+    year === null &&
+    current.hasText === null &&
+    current.issuedYear === null &&
+    current.issuedOn === null
+      ? dayOfAdding(current.addedAt)
+      : null
   const filed = category !== undefined && current.categorySource !== 'manual'
 
   const values: Values = {
@@ -151,6 +185,7 @@ export function byProcessing(
     pageCount: found.pageCount,
     ...(renamed ? { title, titleSource: 'auto' as const } : {}),
     ...(dated ? { issuedYear: year, issuedOn, issuedYearSource: 'auto' as const } : {}),
+    ...(added === null ? {} : { ...added, issuedYearSource: 'auto' as const }),
     ...(filed ? { categoryId: category.id, categorySource: 'auto' as const } : {}),
   }
 
@@ -166,8 +201,16 @@ export function byProcessing(
 
   const kept = [
     renamed ? null : current.titleSource === 'manual' ? cs.trace.titleKept : cs.trace.titleEmpty,
-    dated ? null : current.issuedYearSource === 'manual' ? cs.trace.yearKept : cs.trace.yearUnknown,
+    dated || added !== null
+      ? null
+      : current.issuedYearSource === 'manual'
+        ? cs.trace.yearKept
+        : cs.trace.yearUnknown,
   ].filter((line) => line !== null)
+  const dateNote =
+    added === null
+      ? null
+      : fill(cs.trace.dateFromAdding, { day: documentDate(added)?.label ?? added.issuedOn })
 
-  return { values, saved, kept }
+  return { values, saved, kept, dateNote }
 }
